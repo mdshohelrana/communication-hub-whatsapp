@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "GmHEnKeQIh8=",
+  "dgSpecHash": "uVIeovwdEKE=",
   "success": true,
-  "projectFilePath": "/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api.Tests/UnifiedMessaging.Api.Tests.csproj",
+  "projectFilePath": "/Users/macbook/suruj/Personal Projects/communication-hub-whatsapp/backend/UnifiedMessaging.Api.Tests/UnifiedMessaging.Api.Tests.csproj",
   "expectedPackageFiles": [
     "/Users/macbook/.nuget/packages/coverlet.collector/6.0.4/coverlet.collector.6.0.4.nupkg.sha512",
     "/Users/macbook/.nuget/packages/microsoft.codecoverage/17.14.1/microsoft.codecoverage.17.14.1.nupkg.sha512",

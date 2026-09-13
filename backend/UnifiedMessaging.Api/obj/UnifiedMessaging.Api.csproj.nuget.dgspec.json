@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj": {}
+    "/Users/macbook/suruj/Personal Projects/communication-hub-whatsapp/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj": {}
   },
   "projects": {
-    "/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj": {
+    "/Users/macbook/suruj/Personal Projects/communication-hub-whatsapp/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj",
+        "projectUniqueName": "/Users/macbook/suruj/Personal Projects/communication-hub-whatsapp/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj",
         "projectName": "UnifiedMessaging.Api",
-        "projectPath": "/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj",
+        "projectPath": "/Users/macbook/suruj/Personal Projects/communication-hub-whatsapp/backend/UnifiedMessaging.Api/UnifiedMessaging.Api.csproj",
         "packagesPath": "/Users/macbook/.nuget/packages/",
-        "outputPath": "/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/obj/",
+        "outputPath": "/Users/macbook/suruj/Personal Projects/communication-hub-whatsapp/backend/UnifiedMessaging.Api/obj/",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "/Users/macbook/.nuget/NuGet/NuGet.Config"
