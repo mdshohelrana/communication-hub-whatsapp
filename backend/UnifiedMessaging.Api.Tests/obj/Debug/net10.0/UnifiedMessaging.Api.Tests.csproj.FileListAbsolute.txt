@@ -118,3 +118,4 @@
 /Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api.Tests/bin/Debug/net10.0/Microsoft.Extensions.Options.dll
 /Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api.Tests/bin/Debug/net10.0/Microsoft.Extensions.Primitives.dll
 /Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api.Tests/bin/Debug/net10.0/UnifiedMessaging.Api.staticwebassets.runtime.json
+/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api.Tests/obj/Debug/net10.0/UnifiedMessaging.Api.Tests.sourcelink.json

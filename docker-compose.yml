@@ -16,5 +16,57 @@ services:
       timeout: 3s
       retries: 10
 
+  backend:
+    build:
+      context: ./backend/UnifiedMessaging.Api
+    container_name: unified-messaging-backend
+    environment:
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=unified_messaging;Username=unified;Password=unified
+      WhatsAppConnector__BaseUrl: http://whatsapp-connector:3001
+      LinkedInConnector__BaseUrl: http://linkedin-connector:3002
+      Connector__SharedSecret: dev-connector-secret
+      Admin__SharedSecret: dev-admin-secret
+    ports:
+      - "5080:5080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  whatsapp-connector:
+    build:
+      context: ./whatsapp-connector
+    container_name: unified-messaging-whatsapp
+    environment:
+      PORT: 3001
+      BACKEND_URL: http://backend:5080
+      CONNECTOR_SECRET: dev-connector-secret
+    ports:
+      - "3001:3001"
+    volumes:
+      - wa_sessions:/app/sessions
+      - wa_media:/app/media
+      - wa_polls:/app/polls
+    depends_on:
+      - backend
+
+  linkedin-connector:
+    build:
+      context: ./linkedin-connector
+    container_name: unified-messaging-linkedin
+    environment:
+      PORT: 3002
+      BACKEND_URL: http://backend:5080
+      CONNECTOR_SECRET: dev-connector-secret
+    ports:
+      - "3002:3002"
+    volumes:
+      - li_sessions:/app/sessions
+    depends_on:
+      - backend
+
 volumes:
   pgdata:
+  wa_sessions:
+  wa_media:
+  wa_polls:
+  li_sessions:

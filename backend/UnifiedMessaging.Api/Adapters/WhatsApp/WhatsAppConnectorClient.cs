@@ -86,6 +86,16 @@ public class WhatsAppConnectorClient(HttpClient http)
         var resp = await http.PostAsync($"/accounts/{accountId}/logout", content: null, ct);
         resp.EnsureSuccessStatusCode();
     }
+
+    /// <summary>Sends real WhatsApp read receipts (blue ticks) for a chat.</summary>
+    public async Task MarkReadAsync(Guid accountId, string chatId, CancellationToken ct = default)
+    {
+        var resp = await http.PostAsJsonAsync($"/accounts/{accountId}/read", new { chatId }, ct);
+        if (resp.IsSuccessStatusCode) return;
+
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        throw new ConnectorException((int)resp.StatusCode, $"connector read receipt failed: {body}");
+    }
 }
 
 public record ConnectorQrResponse(string? Qr, string? Status);

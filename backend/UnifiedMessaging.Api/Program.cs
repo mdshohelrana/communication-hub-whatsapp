@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using UnifiedMessaging.Api.Adapters;
+using UnifiedMessaging.Api.Adapters.LinkedIn;
 using UnifiedMessaging.Api.Adapters.WhatsApp;
 using UnifiedMessaging.Api.Data;
 using UnifiedMessaging.Api.Endpoints;
@@ -13,7 +14,9 @@ var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? "Host=localhost;Port=5432;Database=unified_messaging;Username=unified;Password=unified";
 var connectorBaseUrl = builder.Configuration["WhatsAppConnector:BaseUrl"] ?? "http://localhost:3001";
+var linkedInConnectorBaseUrl = builder.Configuration["LinkedInConnector:BaseUrl"] ?? "http://localhost:3002";
 var connectorSecret = builder.Configuration["Connector:SharedSecret"] ?? "dev-connector-secret";
+var adminSecret = builder.Configuration["Admin:SharedSecret"] ?? "dev-admin-secret";
 
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles);
@@ -33,6 +36,17 @@ builder.Services.AddHttpClient<WhatsAppConnectorClient>(c =>
     c.Timeout = TimeSpan.FromSeconds(30);
 });
 builder.Services.AddScoped<IMessagingProviderAdapter, WhatsAppAdapter>();
+
+builder.Services.AddHttpClient<LinkedInConnectorClient>(c =>
+{
+    c.BaseAddress = new Uri(linkedInConnectorBaseUrl);
+    c.DefaultRequestHeaders.Add("X-Connector-Secret", connectorSecret);
+    // Password-login /connect calls do a synchronous, real-browser login (proxy
+    // handshake + navigation + form fill + checkpoint classification) before
+    // responding — much slower than WhatsApp's near-instant QR kickoff.
+    c.Timeout = TimeSpan.FromSeconds(120);
+});
+builder.Services.AddScoped<IMessagingProviderAdapter, LinkedInAdapter>();
 // Later: builder.Services.AddScoped<IMessagingProviderAdapter, TelegramAdapter>(); etc.
 builder.Services.AddScoped<ProviderResolver>();
 builder.Services.AddScoped<UnifiedMessaging.Api.Data.ConversationService>();
@@ -59,12 +73,14 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseCors();
 
-// Shared-secret gate for the endpoints the Node connector calls.
+// Shared-secret gate for the endpoints the Node connector calls, and for
+// bootstrapping new API-key clients.
 app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path;
     var isConnectorPath = path.StartsWithSegments("/api/internal")
         || (path.StartsWithSegments("/api/webhooks") && HttpMethods.IsPost(ctx.Request.Method));
+    var isAdminPath = path.StartsWithSegments("/api/clients") && HttpMethods.IsPost(ctx.Request.Method);
 
     if (isConnectorPath)
     {
@@ -76,6 +92,16 @@ app.Use(async (ctx, next) =>
             return;
         }
     }
+    else if (isAdminPath)
+    {
+        var provided = ctx.Request.Headers["X-Admin-Secret"].ToString();
+        if (!CryptographicEquals(provided, adminSecret))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await ctx.Response.WriteAsJsonAsync(new { error = "bad admin secret" });
+            return;
+        }
+    }
 
     await next();
 });
@@ -83,6 +109,7 @@ app.Use(async (ctx, next) =>
 app.MapGet("/api", () => Results.Ok(new { service = "unified-messaging-api", status = "ok" }));
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 
+app.MapClientEndpoints();
 app.MapAccountEndpoints();
 app.MapConnectorEndpoints();
 app.MapSubscriptionEndpoints();

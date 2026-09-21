@@ -19,6 +19,7 @@ npm start        # :3001
 | `POST` | `/accounts/:id/send` | also accepts `replyTo` (message id) and `mentions` (jids) |
 | `POST` | `/accounts/:id/react` | `{ to, target: { id, fromMe?, participant? }, emoji }` — `emoji: ""` removes |
 | `POST` | `/accounts/:id/poll` | `{ to, poll: { name, options, selectableCount } }` |
+| `POST` | `/accounts/:id/read` | `{ chatId }` — send real read receipts (blue ticks) for a chat |
 | `GET`  | `/accounts/:id/groups` | Groups the account participates in → `[{ id, subject, size }]` |
 | `GET`  | `/accounts/:id/groups/:jid` | Full metadata + participants (admin flags) |
 | `GET`  | `/media/:accountId/:file` | Decrypted inbound media (no auth) |
@@ -37,6 +38,12 @@ npm start        # :3001
 
 - Auth state per account lives in `sessions/<accountId>/` (multi-file). **Not** committed.
 - Auto-reconnects on unexpected disconnects with exponential backoff; stops on `loggedOut`.
+- On process startup, scans `sessions/` for every account with a `creds.json`
+  (already paired) and resumes it automatically — no QR, no manual `/connect`
+  call needed after a connector restart, same as Baileys resuming a session in
+  a browser that already has WhatsApp Web's saved keys.
+- Real read receipts (`/accounts/:id/read`) reuse the same message cache
+  `getMessage`/quoted-replies already rely on — no separate per-chat tracking.
 - Media: inbound image/video/audio/document/sticker is decrypted with
   `downloadMediaMessage`, written to `media/<accountId>/<msgId>.<ext>`, and served
   at `${CONNECTOR_PUBLIC_URL}/media/...` (unguarded path, unguessable by id). That

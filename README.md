@@ -37,7 +37,9 @@ signed webhook  ◄────────────────────�
 
 Node owns the raw WhatsApp socket per account (no mature .NET library speaks the
 multi-device protocol). .NET is the brain: unified model, adapters, database,
-customer webhook fan-out.
+customer webhook fan-out. `linkedin-connector/` mirrors the same shape — one
+Node process owning N LinkedIn sessions, talking to the .NET backend the same
+way — see the LinkedIn section below.
 
 ---
 
@@ -48,18 +50,34 @@ customer webhook fan-out.
 | `backend/UnifiedMessaging.Api` | ASP.NET Core minimal API, EF Core + PostgreSQL, SignalR |
 | `backend/UnifiedMessaging.Api.Tests` | xUnit — Baileys payload normalization, webhook signing |
 | `whatsapp-connector/` | Node + Baileys connector service |
-| `docker-compose.yml` | PostgreSQL 17 |
+| `linkedin-connector/` | Node + Voyager connector service (LinkedIn, unofficial — see `LINKEDIN_PLAN.md`) |
+| `docker-compose.yml` | The whole stack: PostgreSQL 17, backend, both connectors |
 | `requests.http` | End-to-end request walkthrough |
 
 ---
 
 ## Run it locally
 
-Prereqs: .NET 10 SDK, Node 20+, Docker.
+### Option A — Docker (everything, one command)
+
+```bash
+docker compose up --build   # postgres :5432, backend :5080, whatsapp :3001, linkedin :3002
+open http://localhost:5080
+```
+
+Session state (`sessions/`, WhatsApp `media/`, poll cache) lives in named
+Docker volumes, so it survives `docker compose down` / `up` — only
+`docker compose down -v` wipes it. The LinkedIn image bundles a full Chromium
+install for password-based login (a noticeably heavier build than a plain
+Node image, since it downloads a real browser).
+
+### Option B — run each piece with its own tool (faster iteration while coding)
+
+Prereqs: .NET 10 SDK, Node 20+, Docker (for Postgres only).
 
 ```bash
 # 1. Database
-make db                 # or: docker compose up -d
+make db                 # or: docker compose up -d postgres
 
 # 2. WhatsApp connector  (terminal 1)
 make install
@@ -88,8 +106,11 @@ The account id is remembered in `localStorage`; **Forget account** clears it.
 
 Or drive it by hand with `requests.http`:
 
+0. `POST /api/clients { "name": "..." }` with header `X-Admin-Secret: dev-admin-secret`
+   → **API key (shown once)** — every call below needs it as `X-Api-Key`
 1. `POST /api/accounts` `{ "provider": "whatsapp", "password": "secret123" }` → account id
-2. Every `/api/accounts/{id}/*` call sends `X-Account-Password: secret123` (or HTTP Basic, user = id)
+2. Every `/api/accounts/{id}/*` call sends `X-Api-Key: <from step 0>` **and**
+   `X-Account-Password: secret123` (or HTTP Basic, user = id, for the password)
 3. `POST /api/accounts/{id}/webhooks` `{ "callbackUrl": "..." }` → **secret (shown once)**
 4. `POST /api/accounts/{id}/connect` → `{ "qrImageDataUrl": "data:image/png;base64,..." }`
 5. Render the QR, scan with the WhatsApp app
@@ -99,12 +120,33 @@ Or drive it by hand with `requests.http`:
 
 ### Auth & session lifetime
 
-- The account **password** is set once at creation, stored as a PBKDF2 hash, and
-  required on every per-account endpoint. There's no reset — make a new account.
-- WhatsApp credentials persist on the connector (`sessions/<id>/`). After one QR
-  scan you stay logged in across restarts — **no QR again** — until
-  `POST /api/accounts/{id}/logout`, which ends the WhatsApp session and wipes the
-  stored credentials so the next connect shows a fresh QR.
+Two independent layers, both required on every `/api/accounts/{id}/*` call:
+
+- **`X-Api-Key`** — the tenant boundary. One key per customer; every account
+  belongs to exactly one client, and a key can only ever see/touch its own
+  accounts (a wrong-tenant id reads back as a plain 404, not a 403, so a key
+  never learns another client's account ids exist). Mint one:
+  `POST /api/clients { "name": "..." }` with header `X-Admin-Secret` (config
+  key `Admin:SharedSecret`) → returns the plaintext key **once** — only its
+  SHA-256 digest is stored, so there's no way to recover a lost key, only
+  issue a new one. `GET /api/accounts/` with no key at all returns 401.
+- **`X-Account-Password`** — set once when the account is created
+  (`POST /api/accounts`), stored as a PBKDF2 hash. There's no reset — make a
+  new account.
+
+The console (`/`) is a developer testing tool, not the product's own UI — a
+real customer's backend holds the API key server-side; their end users never
+see it. The console mirrors that by silently seeding one dev key into
+`localStorage` on first load — no field to fill in, nothing to know.
+
+- WhatsApp/LinkedIn credentials persist on their connector (`sessions/<id>/`).
+  Both connectors also **auto-resume every previously-connected account on
+  their own process boot** — no click, no QR, no re-login — by scanning
+  `sessions/` for accounts with valid saved credentials at startup. Manual
+  `POST /connect` is still there for a first-time connect or after a genuine
+  logout/expiry.
+- `POST /api/accounts/{id}/logout` ends the session and wipes stored
+  credentials so the next connect starts fresh.
 - In the console, logout (or "Forget account") clears every panel — messages,
   QR, debug, request/response, history.
 
@@ -200,7 +242,10 @@ Votes come back as `poll.vote` webhooks `{ chatId, pollMessageId, voterId, selec
 **Conversations (inbox):**
 
 - `GET /api/accounts/{id}/conversations` — one row per chat: name, unread count, last-message preview
-- `POST /api/accounts/{id}/conversations/{chatId}/read` — reset unread
+- `POST /api/accounts/{id}/conversations/{chatId}/read` — resets the local unread
+  count, and for WhatsApp also sends a real read receipt (blue ticks on the
+  sender's side) via `sock.readMessages`. Best-effort: a connector hiccup on the
+  receipt still lets the local unread-reset succeed.
 
 Kept fresh automatically as messages flow.
 
@@ -252,7 +297,68 @@ model, dispatcher, retry and signing are provider-agnostic.
 |---------|--------|-----------|
 | Telegram | Official Bot API, real webhooks | Easy |
 | Gmail / Outlook | OAuth2 | Easy |
-| LinkedIn | Unofficial, browser session | Hard (same fragility as WhatsApp) |
+| LinkedIn | Unofficial, browser session | Hard (same fragility as WhatsApp) — **implemented**, see below |
+
+### LinkedIn (second channel — unofficial)
+
+`linkedin-connector/` + `LinkedInAdapter` connect a **personal LinkedIn account**
+the "WhatsApp way": no official API, just the logged-in session (the Voyager
+approach Unipile uses). There is **no QR**. See [`LINKEDIN_PLAN.md`](LINKEDIN_PLAN.md)
+for the design + ban-avoidance rules, and
+[`linkedin-connector/README.md`](linkedin-connector/README.md) to run it.
+
+```bash
+make install            # installs both connectors
+make linkedin-connector # :3002
+
+# then, against the unified API:
+POST /api/accounts               { "provider": "linkedin", "password": "..." }
+POST /api/accounts/{id}/connect  { "cookieHeader": "li_at=...; JSESSIONID=\"ajax:...\"; ...",
+                                   "proxyUrl": "http://user:pass@host:port" }
+# status -> connected; inbound DMs -> signed message.received; POST /messages to reply
+```
+
+Auth options on `/connect`: full cookie jar (`cookieHeader`), individual fields
+(`li_at` + `jsessionid`), or `username` + `password` (needs Playwright in the
+connector; checkpoint code goes back via `{ "challengeCode": "..." }`).
+
+**Ban-avoidance built in** (§6 of the plan): per-account proxy (`PROXY_PROVIDER` =
+`manual` paste / `webshare` auto-provision / `none`, last-used `proxyUrl` also
+saved to the account row so the console can prefill it), persisted browser
+fingerprint, full cookie jar with `Set-Cookie` refresh, and a per-account
+scheduler enforcing rolling-24h caps (send/invite/read/search/react/comment),
+burst limits, human gap+jitter, quiet hours, and a `429`/`999` cooldown.
+
+`chatId` is a LinkedIn thread id (`2-…==`) or a member URN. Media send in DMs
+is supported (same `media` shape as WhatsApp). Group threads and fleet
+orchestration across multiple connector processes remain unbuilt.
+
+**Posts & engagement** (read-mostly, all verified against real LinkedIn payloads):
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/accounts/{id}/feed` | own home feed — text, images, video (unverified), documents, article shares, reaction/comment counts, repost detection |
+| `GET /api/accounts/{id}/posts` | own posts only, same shape as feed |
+| `GET /api/accounts/{id}/profiles/{profileUrn}/posts` | another member's posts |
+| `POST` / `DELETE /api/accounts/{id}/posts/react` | react / unreact to a post |
+| `POST /api/accounts/{id}/posts/comment` | comment on a post |
+| `GET /api/accounts/{id}/posts/{shareUrn}/reactions` | who reacted (profile urns; no display names, no confirmed per-reactor type — see below) |
+| `GET /api/accounts/{id}/posts/{shareUrn}/reposts` | who reposted, name + profile urn (no timestamp — LinkedIn doesn't expose one) |
+| `GET /api/accounts/{id}/comments?socialDetailUrn=...` | full comment text, author name + urn, real timestamp |
+| `GET /api/accounts/{id}/notifications` | read-only |
+
+Two urn gotchas worth knowing before calling these: reactions/reposts need a
+post's **`shareUrn`** field (a `ugcPost:`/`share:` urn) — its `providerPostUrn`
+(an `activity:` urn) silently returns an *empty* list instead of erroring, which
+looks exactly like "no reactions" when it's really the wrong urn. Comments need
+the post's **`socialDetailUrn`** field (a compound, comma-and-paren-bearing
+urn) — copy it verbatim, or use the pre-encoded `socialDetailUrnEncoded` field
+also returned on every post, ready to paste straight into a query string.
+
+Both `/reactions` and `/comments` reach LinkedIn's newer persisted-query
+GraphQL gateway (`/voyager/api/graphql?variables=(...)&queryId=...`), not the
+older REST.li finder shape the rest of this connector uses — reverse-engineered
+live from real browser requests, since guessing at the shape reliably 400s.
 
 ---
 
@@ -264,7 +370,9 @@ model, dispatcher, retry and signing are provider-agnostic.
 |-----|---------|
 | `ConnectionStrings__Postgres` | `Host=localhost;Port=5432;Database=unified_messaging;Username=unified;Password=unified` |
 | `WhatsAppConnector__BaseUrl` | `http://localhost:3001` |
+| `LinkedInConnector__BaseUrl` | `http://localhost:3002` |
 | `Connector__SharedSecret` | `dev-connector-secret` |
+| `Admin__SharedSecret` | `dev-admin-secret` — gates `POST /api/clients` (client/API-key creation) |
 
 **Connector** (`.env`, see `.env.example`): `PORT`, `BACKEND_URL`,
 `CONNECTOR_SECRET`, `SESSIONS_DIR`.

@@ -3,12 +3,33 @@ using System.Text.Json.Serialization;
 namespace UnifiedMessaging.Api.Models;
 
 /// <summary>
+/// A customer of this API (one API key = one client). The tenant boundary:
+/// every UnifiedAccount belongs to exactly one Client, and X-Api-Key scopes
+/// every /api/accounts call to that client's own accounts.
+/// </summary>
+public class Client
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = default!;
+
+    /// <summary>SHA-256 digest of the API key. Never serialized. API keys are
+    /// high-entropy random tokens (not user-chosen passwords), so a plain
+    /// digest + unique index is enough for lookup; no per-key salt needed.</summary>
+    [JsonIgnore] public string ApiKeyHash { get; set; } = default!;
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
 /// A single connected inbox on some provider (one WhatsApp number, one Gmail
 /// mailbox, one LinkedIn profile, ...). Every adapter maps into this shape.
 /// </summary>
 public class UnifiedAccount
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+
+    /// <summary>Owning client (tenant boundary) — set at creation from the caller's API key.</summary>
+    public Guid ClientId { get; set; }
 
     /// <summary>"whatsapp", "telegram", "gmail", "linkedin", ...</summary>
     public string Provider { get; set; } = default!;
@@ -21,6 +42,12 @@ public class UnifiedAccount
 
     /// <summary>Human label shown to the customer ("Support line", "Sales").</summary>
     public string? DisplayName { get; set; }
+
+    /// <summary>
+    /// Last proxy URL used to connect (LinkedIn only). Persisted so the console
+    /// can prefill/edit it instead of asking the customer to remember it.
+    /// </summary>
+    public string? ProxyUrl { get; set; }
 
     /// <summary>"pending", "waiting_for_scan", "connected", "disconnected", "needs_reauth".</summary>
     public string Status { get; set; } = AccountStatus.Pending;
@@ -39,6 +66,8 @@ public static class AccountStatus
 {
     public const string Pending = "pending";
     public const string WaitingForScan = "waiting_for_scan";
+    /// <summary>Connect flow needs credentials submitted (LinkedIn: session cookie + proxy).</summary>
+    public const string WaitingForCredentials = "waiting_for_credentials";
     public const string Connected = "connected";
     public const string Disconnected = "disconnected";
     public const string NeedsReauth = "needs_reauth";
@@ -175,4 +204,118 @@ public class Conversation
     public int UnreadCount { get; set; }
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// A LinkedIn notification synced in from the connector (connection requests,
+/// someone reacted/commented on your post, etc). Read-only data — we never
+/// generate these, only ingest and dedupe them. Provider-agnostic shape in
+/// case another provider grows a notifications feed later.
+/// </summary>
+public class UnifiedNotification
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+
+    public string Provider { get; set; } = default!;
+
+    /// <summary>The provider's own notification id, used for idempotency / dedupe.</summary>
+    public string ProviderNotificationId { get; set; } = default!;
+
+    /// <summary>Provider-specific category, e.g. "reaction", "comment", "connection_request".</summary>
+    public string? Type { get; set; }
+    public string? Text { get; set; }
+    public string? ActorName { get; set; }
+    public string? ActorUrn { get; set; }
+
+    public DateTime OccurredAt { get; set; } = DateTime.UtcNow;
+    public bool Read { get; set; }
+
+    /// <summary>Untouched provider payload, kept for debugging / replay.</summary>
+    public string? RawJson { get; set; }
+}
+
+/// <summary>
+/// A LinkedIn feed post synced in read-only, either from the account's own
+/// home feed or from a specific member's profile. Fetched on demand (not
+/// auto-polled like notifications), deduped by <see cref="ProviderPostUrn"/>.
+/// </summary>
+public class UnifiedPost
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+
+    public string Provider { get; set; } = default!;
+
+    /// <summary>The provider's own post id/URN, used for idempotency / dedupe.</summary>
+    public string ProviderPostUrn { get; set; } = default!;
+
+    public string? AuthorName { get; set; }
+    public string? AuthorUrn { get; set; }
+    public string? Text { get; set; }
+    /// <summary>Web URL to view the post, when the provider gives us one.</summary>
+    public string? Url { get; set; }
+
+    public DateTime PublishedAt { get; set; } = DateTime.UtcNow;
+
+    public List<string> Images { get; set; } = new();
+    public List<string> Videos { get; set; } = new();
+    public int? ReactionCount { get; set; }
+    public int? CommentCount { get; set; }
+    /// <summary>Needed to fetch this post's comments — a different, more compound urn than ProviderPostUrn.</summary>
+    public string? SocialDetailUrn { get; set; }
+    /// <summary>Same value, pre-encoded — copy-paste ready for the comments endpoint's query string.</summary>
+    public string? SocialDetailUrnEncoded { get; set; }
+    /// <summary>Pass this — not ProviderPostUrn — when calling reactions/reposts endpoints.</summary>
+    public string? ShareUrn { get; set; }
+
+    public bool IsRepost { get; set; }
+    /// <summary>The reposter's own added text — only set when <see cref="IsRepost"/>.</summary>
+    public string? QuoteText { get; set; }
+    /// <summary>Provider URN of the original post, when this is a repost.</summary>
+    public string? RepostedPostUrn { get; set; }
+
+    public string? ArticleTitle { get; set; }
+    public string? ArticleUrl { get; set; }
+
+    public string? DocumentTitle { get; set; }
+    public string? DocumentUrl { get; set; }
+    public int? DocumentPageCount { get; set; }
+
+    /// <summary>Untouched provider payload (includes the full reposted post, reaction
+    /// breakdown, article image, etc. not otherwise flattened above).</summary>
+    public string? RawJson { get; set; }
+}
+
+/// <summary>
+/// A log of an engagement action (react/comment) taken through our API against
+/// a provider's post — not a "message", so it doesn't belong in
+/// <see cref="UnifiedMessage"/>. One row per action attempted.
+/// </summary>
+public class PostEngagement
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+
+    public string Provider { get; set; } = default!;
+    public string PostUrn { get; set; } = default!;
+
+    /// <summary>"react" | "unreact" | "comment".</summary>
+    public string ActionType { get; set; } = default!;
+
+    /// <summary>Set for ActionType "react" — e.g. "LIKE", "PRAISE".</summary>
+    public string? ReactionType { get; set; }
+    /// <summary>Set for ActionType "comment".</summary>
+    public string? CommentText { get; set; }
+
+    /// <summary>The id LinkedIn assigned the resulting reaction/comment, if it returned one.</summary>
+    public string? ProviderActionId { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

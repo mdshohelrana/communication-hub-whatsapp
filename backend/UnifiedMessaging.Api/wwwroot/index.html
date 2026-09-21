@@ -3,21 +3,32 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Unified Messaging — WhatsApp test console</title>
+<title>Unified Messaging — multi-account console</title>
 <style>
   :root { color-scheme: light dark; --line: #8884; --line2: #8886; --accent: #2563eb; }
   * { box-sizing: border-box; }
+  /* Utility classes below set their own `display`, which otherwise beats the
+     browser's default [hidden] rule — force hidden to always win. */
+  [hidden] { display: none !important; }
   body { font: 14px/1.5 -apple-system, system-ui, sans-serif; margin: 0; padding: 20px; }
   h1 { font-size: 17px; margin: 0 0 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; opacity: .55; margin: 0 0 10px; }
   h3 { font-size: 12px; opacity: .7; margin: 14px 0 6px; }
+
+  .tabbar { display: flex; gap: 4px; margin-bottom: 0; }
+  .tab-btn {
+    background: transparent; color: inherit; opacity: .55; border: 1px solid var(--line);
+    border-bottom: none; border-radius: 10px 10px 0 0; padding: 9px 20px; font-weight: 700; font-size: 13px;
+  }
+  .tab-btn.active { opacity: 1; color: var(--accent); border-color: var(--accent); }
+  .tab-panel { border-top: 2px solid var(--accent); padding-top: 16px; margin-bottom: 24px; }
 
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
 
   .col { border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
   fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 12px 14px; }
-  fieldset > legend { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .55; padding: 0 6px; }
+  fieldset > legend { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .55; padding: 0 6px; display: flex; align-items: center; gap: 6px; }
 
   label { display: block; font-size: 11px; opacity: .7; margin-bottom: 2px; }
   input, select, textarea {
@@ -39,12 +50,12 @@
   code, .mono { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }
   code { background: #8882; padding: 1px 5px; border-radius: 4px; word-break: break-all; }
 
-  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #8883; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600; font-size: 11px; background: #8883; }
   .pill.connected { background: #16a34a22; color: #16a34a; }
-  .pill.waiting_for_scan, .pill.pending, .pill.starting { background: #d9770622; color: #d97706; }
-  .pill.disconnected, .pill.needs_reauth, .pill.no.account { background: #dc262622; color: #dc2626; }
+  .pill.waiting_for_scan, .pill.waiting_for_credentials, .pill.pending, .pill.starting, .pill.connecting { background: #d9770622; color: #d97706; }
+  .pill.disconnected, .pill.needs_reauth, .pill.no.account, .pill.logged_out, .pill.unknown { background: #dc262622; color: #dc2626; }
 
-  #qr { display: block; width: 240px; max-width: 100%; aspect-ratio: 1; margin: 10px 0; border-radius: 8px; background: #fff; }
+  img.qr { display: block; width: 150px; max-width: 100%; aspect-ratio: 1; margin: 8px 0; border-radius: 8px; background: #fff; }
 
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; margin-bottom: 8px; }
   .kv dt { opacity: .6; }
@@ -58,220 +69,290 @@
   .verb.DELETE { background: #dc262622; color: #dc2626; }
   .ep .path { font-family: ui-monospace, monospace; font-size: 11px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  pre { background: #8881; border-radius: 8px; padding: 10px; overflow: auto; font-size: 12px; max-height: 340px; margin: 0; }
+  pre { background: #8881; border-radius: 8px; padding: 10px; overflow: auto; font-size: 12px; max-height: 300px; margin: 0; }
   .resp-meta { font-size: 12px; margin: 8px 0 4px; }
   .ok { color: #16a34a; } .bad { color: #dc2626; }
 
-  #messages { list-style: none; padding: 0; margin: 0; max-height: 220px; overflow: auto; }
-  #messages li { border-bottom: 1px solid var(--line); padding: 7px 0; }
-  #messages .meta { font-size: 11px; opacity: .55; }
+  ul.msgs { list-style: none; padding: 0; margin: 6px 0 0; max-height: 150px; overflow: auto; }
+  ul.msgs li { border-bottom: 1px solid var(--line); padding: 5px 0; }
+  ul.msgs .meta { font-size: 10px; opacity: .55; }
   .in { color: var(--accent); } .out { color: #16a34a; }
-  .react-bar { display: flex; gap: 4px; margin-top: 5px; flex-wrap: wrap; }
-  .react-bar .rx { padding: 1px 6px; font-size: 13px; line-height: 1.3; }
 
-  #log { font-family: ui-monospace, monospace; font-size: 11px; white-space: pre-wrap; background: #8881; border-radius: 8px; padding: 9px; max-height: 120px; overflow: auto; }
+  .logbox { font-family: ui-monospace, monospace; font-size: 11px; white-space: pre-wrap; background: #8881; border-radius: 8px; padding: 9px; max-height: 120px; overflow: auto; }
   .hint { opacity: .55; font-size: 12px; }
   .disabled-overlay { opacity: .45; pointer-events: none; }
+
+  /* ---- multi-account list ---- */
+  .acct-list { list-style: none; padding: 0; margin: 8px 0 4px; max-height: 180px; overflow: auto; }
+  .acct-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px;
+  }
+  .acct-row.open { border-color: var(--accent); background: #2563eb14; }
+  .acct-main { min-width: 0; overflow: hidden; }
+  .acct-main .idline { font-size: 11px; opacity: .55; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* ---- concurrent open-account panels (the multi-user-at-once view) ---- */
+  #waOpenPanels, #liOpenPanels { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+  .acct-panel { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; }
+  .acct-panel .head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .acct-panel .head b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body>
 
-<h1>WhatsApp test console
-  <span class="pill no account" id="status">no account</span>
+<h1>Unified Messaging console
   <span class="hint" id="baseLabel"></span>
 </h1>
 
-<div class="grid">
+<div class="tabbar">
+  <button class="tab-btn active" data-tab="wa">WhatsApp</button>
+  <button class="tab-btn" data-tab="li">LinkedIn</button>
+</div>
 
-  <!-- ============ LEFT: connection lifecycle ============ -->
-  <section class="col">
-    <h2>1 · Connection</h2>
+<!-- ================================================================= -->
+<!-- WHATSAPP TAB                                                       -->
+<!-- ================================================================= -->
+<section id="tab-wa" class="tab-panel">
+  <div class="grid">
 
-    <fieldset>
-      <legend>Account</legend>
-      <div class="row">
-        <div><label>Display name</label><input id="displayName" value="Test line" /></div>
-        <div><label>Password (min 6 — needed for every call)</label><input id="password" type="password" value="test-pass" /></div>
-        <button id="createBtn">Create account</button>
-      </div>
-      <div class="btns" style="margin-top:4px">
-        <button id="forgetBtn" class="secondary tiny" disabled>Forget account</button>
-      </div>
-      <div class="hint">Already have an account id? Paste it + its password and click <b>Use existing</b>.</div>
-      <div class="row" style="margin-top:4px">
-        <div><label>Existing account id</label><input id="existingId" placeholder="uuid" /></div>
-        <button id="useExistingBtn" class="secondary">Use existing</button>
-      </div>
-      <dl class="kv" style="margin-top:10px">
-        <dt>Account id</dt><dd><code id="accId">—</code></dd>
-        <dt>Status</dt><dd><span id="statusInline">—</span></dd>
-      </dl>
-    </fieldset>
+    <section class="col">
+      <h2>WhatsApp accounts — open several to run them side by side</h2>
 
-    <fieldset id="connectFs">
-      <legend>Login / logout</legend>
-      <div class="btns">
-        <button id="connectBtn" disabled>Get QR / connect</button>
-        <button id="logoutBtn" class="secondary" disabled>Log out</button>
-      </div>
-      <img id="qr" alt="" hidden />
-      <div class="hint">Open WhatsApp → <b>Linked devices</b> → <b>Link a device</b>, scan the QR.
-        It rotates ~every 20&nbsp;s (auto-refreshed here). Log out drops the session and wipes stored
-        credentials, so the next connect shows a fresh QR.</div>
-    </fieldset>
-
-    <fieldset id="clientApiFs" class="disabled-overlay">
-      <legend>Client API — available once connected</legend>
-
-      <dl class="kv">
-        <dt>Base URL</dt><dd><code id="apiBase"></code></dd>
-        <dt>Account</dt><dd><code id="apiAcc"></code></dd>
-      </dl>
-
-      <h3>Webhook subscription</h3>
-      <div class="row">
-        <div><label>Callback URL (try webhook.site)</label><input id="cbUrl" placeholder="https://webhook.site/xxxx" /></div>
-        <button id="subBtn" disabled>Create</button>
-      </div>
-      <dl class="kv" id="subInfo" hidden>
-        <dt>Subscription</dt><dd><code id="subId"></code></dd>
-        <dt>Signing secret</dt><dd><code id="subSecret"></code> <span class="hint">(shown once)</span></dd>
-      </dl>
-      <div class="hint">Events are signed: <code>X-Unified-Signature: sha256=HMAC_SHA256(secret, "{timestamp}.{body}")</code></div>
-
-      <h3>Endpoints — click to load into the playground →</h3>
-      <div id="endpoints"></div>
-    </fieldset>
-
-    <fieldset id="sendFs" class="disabled-overlay">
-      <legend>Send a message</legend>
-      <div><label>To — number (country code, no +) or &lt;jid&gt;@g.us</label>
-        <input id="sendTo" placeholder="491701234567" /></div>
-
-      <div class="btns" style="margin:2px 0 8px">
-        <button id="modeTextBtn" class="tiny">Text</button>
-        <button id="modeFileBtn" class="tiny secondary">File</button>
-        <button id="modePollBtn" class="tiny secondary">Poll</button>
-      </div>
-
-      <div id="textMode">
-        <label>Message</label>
-        <textarea id="sendText" style="min-height:60px">hello from the unified API</textarea>
+      <fieldset>
+        <legend>New / existing account</legend>
         <div class="row">
-          <div><label>Reply to message id (optional)</label><input id="sendReplyTo" placeholder="providerMessageId" /></div>
-          <div><label>Mentions — JIDs, comma-sep (optional)</label><input id="sendMentions" placeholder="49999@s.whatsapp.net" /></div>
+          <div><label>Display name</label><input id="waNewName" value="WA test line" /></div>
+          <div><label>Password (min 6)</label><input id="waNewPass" type="password" value="test-pass" /></div>
+          <button id="waCreateBtn">+ Create</button>
         </div>
-      </div>
-
-      <div id="fileMode" hidden>
-        <label>File (image / video / audio / any document, ≤25 MB)</label>
-        <input id="sendFile" type="file" />
-        <label>Caption (optional)</label>
-        <input id="sendCaption" placeholder="caption" />
-        <label style="display:flex;gap:6px;align-items:center;margin-top:4px">
-          <input id="sendPtt" type="checkbox" style="width:auto;margin:0"> send audio as a voice note
-        </label>
-      </div>
-
-      <div id="pollMode" hidden>
-        <label>Question</label>
-        <input id="pollName" placeholder="Lunch?" />
-        <label>Options — one per line (2+)</label>
-        <textarea id="pollOptions" style="min-height:56px">Pizza
-Sushi
-Salad</textarea>
-        <label>Max selectable</label>
-        <input id="pollSelectable" type="number" value="1" min="1" style="width:90px" />
-      </div>
-
-      <button id="doSendBtn" disabled style="margin-top:8px">Send</button>
-      <div class="hint" id="sendHint"></div>
-    </fieldset>
-
-    <fieldset id="convoFs" class="disabled-overlay">
-      <legend>Conversations (inbox)</legend>
-      <button id="refreshConvos" class="secondary tiny">refresh</button>
-      <ul id="convos" style="list-style:none;padding:0;margin:8px 0 0;max-height:240px;overflow:auto"></ul>
-    </fieldset>
-  </section>
-
-  <!-- ============ RIGHT: API playground ============ -->
-  <section class="col">
-    <h2>2 · API playground</h2>
-
-    <fieldset>
-      <legend>Request</legend>
-      <div class="row">
-        <div style="flex:0 0 110px"><label>Method</label>
-          <select id="method"><option>GET</option><option>POST</option><option>DELETE</option></select>
+        <div class="hint">Already have an account id? Paste it + its password:</div>
+        <div class="row">
+          <div><input id="waExistingId" placeholder="uuid" /></div>
+          <div><input id="waExistingPass" type="password" placeholder="password" /></div>
+          <button id="waUseExistingBtn" class="secondary">Use existing</button>
         </div>
-        <div style="flex:1"><label>Path</label><input id="path" value="/api/accounts" /></div>
-      </div>
-      <div class="hint" id="pathHint" style="margin:-4px 0 8px">tip: click an endpoint on the left to fill this correctly</div>
-      <label>Body (JSON — POST only)</label>
-      <textarea id="body">{
+        <div class="btns" style="margin-top:6px">
+          <button id="waRefreshStatusesBtn" class="secondary tiny">refresh all statuses</button>
+        </div>
+        <ul class="acct-list" id="waAccountList"></ul>
+        <div class="hint" id="waEmptyHint">No WhatsApp test accounts yet — create one above.</div>
+      </fieldset>
+
+      <div class="hint">Click <b>open</b> on any account above — each opened account runs its own live
+        connect / send / messages panel, independently and at the same time.</div>
+      <div id="waOpenPanels"></div>
+    </section>
+
+    <section class="col">
+      <h2>WhatsApp advanced tools (one account at a time)</h2>
+
+      <fieldset>
+        <legend>Target account</legend>
+        <select id="waAdvSelect"><option value="">— pick an account —</option></select>
+      </fieldset>
+
+      <fieldset id="waApiFs" class="disabled-overlay">
+        <legend>Client API</legend>
+        <h3>Webhook subscription</h3>
+        <div class="row">
+          <div><label>Callback URL (try webhook.site)</label><input id="waCbUrl" placeholder="https://webhook.site/xxxx" /></div>
+          <button id="waSubBtn">Create</button>
+        </div>
+        <dl class="kv" id="waSubInfo" hidden>
+          <dt>Subscription</dt><dd><code id="waSubId"></code></dd>
+          <dt>Signing secret</dt><dd><code id="waSubSecret"></code> <span class="hint">(shown once)</span></dd>
+        </dl>
+        <h3>Endpoints — click to load into the playground →</h3>
+        <div id="waEndpoints"></div>
+      </fieldset>
+
+      <fieldset id="waConvoFs" class="disabled-overlay">
+        <legend>Conversations (inbox)</legend>
+        <button id="waRefreshConvos" class="secondary tiny">refresh</button>
+        <ul id="waConvos" style="list-style:none;padding:0;margin:8px 0 0;max-height:200px;overflow:auto"></ul>
+      </fieldset>
+
+      <fieldset>
+        <legend>Request playground</legend>
+        <div class="row">
+          <div style="flex:0 0 110px"><label>Method</label>
+            <select id="waReqMethod"><option>GET</option><option>POST</option><option>DELETE</option></select>
+          </div>
+          <div style="flex:1"><label>Path</label><input id="waPath" value="/api/accounts" /></div>
+        </div>
+        <label>Body (JSON — POST only)</label>
+        <textarea id="waReqBody">{
   "chatId": "491701234567",
   "text": "hello from the unified API"
 }</textarea>
-      <div class="btns">
-        <button id="sendReqBtn">Send request</button>
-        <button id="clearHistBtn" class="secondary tiny">Clear history</button>
+        <div class="btns">
+          <button id="waSendReqBtn">Send request</button>
+          <button id="waClearHistBtn" class="secondary tiny">Clear history</button>
+        </div>
+        <div class="resp-meta" id="waRespMeta">—</div>
+        <pre id="waRespBody">(no request yet)</pre>
+      </fieldset>
+
+      <fieldset>
+        <legend>History</legend>
+        <div id="waHistory" class="hint">No calls yet.</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Connector events (what WhatsApp delivered)</legend>
+        <button id="waRefreshDbg" class="secondary tiny">refresh</button>
+        <pre id="waDbg">click refresh</pre>
+      </fieldset>
+
+      <fieldset>
+        <legend>Log</legend>
+        <div class="logbox" id="waLog"></div>
+      </fieldset>
+    </section>
+  </div>
+</section>
+
+<!-- ================================================================= -->
+<!-- LINKEDIN TAB                                                       -->
+<!-- ================================================================= -->
+<section id="tab-li" class="tab-panel" hidden>
+  <div class="grid">
+
+    <section class="col">
+      <h2>LinkedIn accounts — open several to run them side by side</h2>
+      <div class="hint" style="margin-bottom:8px">
+        <b>Unofficial.</b> LinkedIn may restrict a connected account. A per-account
+        proxy is strongly recommended — see <code>LINKEDIN_PLAN.md</code> §6.
       </div>
-    </fieldset>
 
-    <fieldset>
-      <legend>Response</legend>
-      <div class="resp-meta" id="respMeta">—</div>
-      <pre id="respBody">(no request yet)</pre>
-    </fieldset>
+      <fieldset>
+        <legend>New / existing account</legend>
+        <div class="row">
+          <div><label>Display name</label><input id="liNewName" value="LI test account" /></div>
+          <div><label>Password (min 6)</label><input id="liNewPass" type="password" value="test-pass" /></div>
+          <button id="liCreateBtn">+ Create</button>
+        </div>
+        <div class="hint">Already have an account id? Paste it + its password:</div>
+        <div class="row">
+          <div><input id="liExistingId" placeholder="uuid" /></div>
+          <div><input id="liExistingPass" type="password" placeholder="password" /></div>
+          <button id="liUseExistingBtn" class="secondary">Use existing</button>
+        </div>
+        <div class="btns" style="margin-top:6px">
+          <button id="liRefreshStatusesBtn" class="secondary tiny">refresh all statuses</button>
+        </div>
+        <ul class="acct-list" id="liAccountList"></ul>
+        <div class="hint" id="liEmptyHint">No LinkedIn test accounts yet — create one above.</div>
+      </fieldset>
 
-    <fieldset>
-      <legend>History</legend>
-      <div id="history" class="hint">No calls yet.</div>
-    </fieldset>
+      <div class="hint">Click <b>open</b> on any account above — each opened account runs its own live
+        connect / send / messages panel, independently and at the same time.</div>
+      <div id="liOpenPanels"></div>
+    </section>
 
-    <fieldset>
-      <legend>Live messages (polls GET /messages every 4s)</legend>
-      <button id="refreshMsgs" class="secondary tiny">refresh now</button>
-      <ul id="messages"></ul>
-    </fieldset>
+    <section class="col">
+      <h2>LinkedIn advanced tools (one account at a time)</h2>
 
-    <fieldset>
-      <legend>Connector events (what WhatsApp delivered)</legend>
-      <button id="refreshDbg" class="secondary tiny">refresh</button>
-      <pre id="dbg">click refresh</pre>
-    </fieldset>
+      <fieldset>
+        <legend>Target account</legend>
+        <select id="liAdvSelect"><option value="">— pick an account —</option></select>
+      </fieldset>
 
-    <fieldset>
-      <legend>Log</legend>
-      <div id="log"></div>
-    </fieldset>
-  </section>
-</div>
+      <fieldset id="liApiFs" class="disabled-overlay">
+        <legend>Client API</legend>
+        <h3>Webhook subscription</h3>
+        <div class="row">
+          <div><label>Callback URL (try webhook.site)</label><input id="liCbUrl" placeholder="https://webhook.site/xxxx" /></div>
+          <button id="liSubBtn">Create</button>
+        </div>
+        <dl class="kv" id="liSubInfo" hidden>
+          <dt>Subscription</dt><dd><code id="liSubId"></code></dd>
+          <dt>Signing secret</dt><dd><code id="liSubSecret"></code> <span class="hint">(shown once)</span></dd>
+        </dl>
+        <h3>Endpoints — click to load into the playground →</h3>
+        <div id="liEndpoints"></div>
+      </fieldset>
+
+      <fieldset id="liConvoFs" class="disabled-overlay">
+        <legend>Conversations (inbox)</legend>
+        <button id="liRefreshConvos" class="secondary tiny">refresh</button>
+        <ul id="liConvos" style="list-style:none;padding:0;margin:8px 0 0;max-height:200px;overflow:auto"></ul>
+      </fieldset>
+
+      <fieldset>
+        <legend>Request playground</legend>
+        <div class="row">
+          <div style="flex:0 0 110px"><label>Method</label>
+            <select id="liReqMethod"><option>GET</option><option>POST</option><option>DELETE</option></select>
+          </div>
+          <div style="flex:1"><label>Path</label><input id="liPath" value="/api/accounts" /></div>
+        </div>
+        <label>Body (JSON — POST only)</label>
+        <textarea id="liReqBody">{
+  "chatId": "2-AbCdEf==",
+  "text": "hello from the unified API"
+}</textarea>
+        <div class="btns">
+          <button id="liSendReqBtn">Send request</button>
+          <button id="liClearHistBtn" class="secondary tiny">Clear history</button>
+        </div>
+        <div class="resp-meta" id="liRespMeta">—</div>
+        <pre id="liRespBody">(no request yet)</pre>
+      </fieldset>
+
+      <fieldset>
+        <legend>History</legend>
+        <div id="liHistory" class="hint">No calls yet.</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Connector events + debug screenshot</legend>
+        <div class="btns">
+          <button id="liRefreshDbg" class="secondary tiny">refresh events</button>
+          <button id="liLoadShotBtn" class="secondary tiny">load latest screenshot</button>
+        </div>
+        <pre id="liDbg">click refresh</pre>
+        <img id="liShotImg" alt="debug screenshot" style="max-width:100%;border-radius:8px;margin-top:8px;border:1px solid var(--line)" hidden />
+      </fieldset>
+
+      <fieldset>
+        <legend>Log</legend>
+        <div class="logbox" id="liLog"></div>
+      </fieldset>
+    </section>
+  </div>
+</section>
 
 <script>
 const $ = s => document.querySelector(s);
 const BASE = location.origin;
 $("#baseLabel").textContent = BASE;
-$("#apiBase").textContent = BASE;
+const esc = s => (s ?? "").replace(/[<>&]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+const statusClass = s => "pill " + (s || "unknown").replace(/ /g, ".");
 
-const log = m => { $("#log").textContent =
-  `${new Date().toLocaleTimeString()}  ${m}\n` + $("#log").textContent; };
+// ---------- client API key (tenant boundary) ----------
+// This console is a developer testing tool, not the end-product UI — a real
+// customer's own backend would hold this key, never a person typing into a
+// browser. There's exactly one client for this whole local dev setup, so it's
+// seeded once, silently, instead of asking anyone to know what an API key is.
+const DEV_CLIENT_API_KEY = "umk_d967f138563cb334eabdfb428d8e9ec5b554a10a24443b76";
+if (!localStorage.getItem("um_api_key")) localStorage.setItem("um_api_key", DEV_CLIENT_API_KEY);
+const apiKeyHeader = () => ({ "X-Api-Key": localStorage.getItem("um_api_key") });
 
-let accountId = localStorage.getItem("accountId") || null;
-let accountPassword = localStorage.getItem("accountPassword") || null;
-let pollTimer = null;
-let history = [];
+// ---------- tabs ----------
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b === btn));
+    document.querySelectorAll(".tab-panel").forEach(p => p.hidden = p.id !== `tab-${btn.dataset.tab}`);
+  };
+});
 
-function authHeaders() {
-  const h = { "Content-Type": "application/json" };
-  if (accountPassword) h["X-Account-Password"] = accountPassword;
-  return h;
-}
-
-// ---------- generic fetch ----------
-async function api(path, opts = {}) {
-  const res = await fetch(path, { headers: { ...authHeaders(), ...(opts.headers || {}) }, ...opts });
+// ---------- generic per-account API call ----------
+async function callApi(path, password, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...apiKeyHeader(), ...(opts.headers || {}) };
+  if (password) headers["X-Account-Password"] = password;
+  const res = await fetch(path, { ...opts, headers });
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -279,468 +360,638 @@ async function api(path, opts = {}) {
   return data;
 }
 
-// Wipe everything on screen (used on logout / forget).
-function resetView({ keepStatus } = {}) {
-  clearInterval(pollTimer); pollTimer = null;
-  $("#qr").hidden = true; $("#qr").src = "";
-  $("#messages").innerHTML = "";
-  $("#dbg").textContent = "click refresh";
-  $("#respMeta").textContent = "—";
-  $("#respBody").textContent = "(no request yet)";
-  $("#subInfo").hidden = true; $("#subId").textContent = ""; $("#subSecret").textContent = "";
-  $("#cbUrl").value = "";
-  history = []; renderHistory();
-  if (!keepStatus) setStatus("no account");
+// ---------- per-provider local account store (multiple test users) ----------
+function makeStore(key) {
+  return {
+    list() { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } },
+    save(list) { localStorage.setItem(key, JSON.stringify(list)); },
+    upsert(acct) {
+      const list = this.list();
+      const i = list.findIndex(a => a.id === acct.id);
+      if (i >= 0) list[i] = { ...list[i], ...acct }; else list.push(acct);
+      this.save(list);
+      return list;
+    },
+    remove(id) { this.save(this.list().filter(a => a.id !== id)); },
+    get(id) { return this.list().find(a => a.id === id) || null; },
+  };
 }
 
-// ---------- status ----------
-function setStatus(s) {
-  s = s || "no account";
-  $("#status").textContent = s;
-  $("#status").className = "pill " + s.replace(/ /g, ".");
-  $("#statusInline").textContent = s;
+/**
+ * One controller per provider tab. `open` holds one live runtime entry per
+ * *concurrently opened* account (its own poll timer + UI state) — this is
+ * what lets several accounts connect / send / receive at the same time
+ * instead of one shared "active account" slot. The advanced tools (webhooks,
+ * conversations, playground, connector debug) stay single-target, selected
+ * via a dropdown, since duplicating those per open account isn't worth it.
+ */
+function makeController(p, hooks) {
+  const store = makeStore(`${p}_accounts`);
+  const ctl = {
+    p, store, hooks,
+    open: new Map(),       // accountId -> { pollTimer, checkpointType, sendMode }
+    advId: localStorage.getItem(`${p}_adv`) || null,
+    history: [],
+    log(m) { $(`#${p}Log`).textContent = `${new Date().toLocaleTimeString()}  ${m}\n` + $(`#${p}Log`).textContent; },
 
-  const connected = s === "connected";
-  $("#clientApiFs").classList.toggle("disabled-overlay", !connected);
-  $("#sendFs").classList.toggle("disabled-overlay", !connected);
-  $("#convoFs").classList.toggle("disabled-overlay", !connected);
-  $("#subBtn").disabled = !connected;
-  $("#doSendBtn").disabled = !connected;
-  if (connected) { $("#qr").hidden = true; renderEndpoints(); loadConvos(); }
+    // ============== account list ==============
+    renderAccountList() {
+      const list = store.list();
+      $(`#${p}EmptyHint`).hidden = list.length > 0;
+      $(`#${p}AccountList`).innerHTML = list.map(a => `
+        <li class="acct-row ${this.open.has(a.id) ? "open" : ""}" data-id="${a.id}">
+          <div class="acct-main">
+            <b>${esc(a.displayName) || "(no name)"}</b>
+            <span class="pill ${statusClass(a.status)}">${esc(a.status) || "unknown"}</span>
+            <div class="idline">${a.id}</div>
+          </div>
+          <div class="btns">
+            <button class="tiny ${this.open.has(a.id) ? "secondary" : ""} open-btn">${this.open.has(a.id) ? "close" : "open"}</button>
+            <button class="tiny secondary forget-btn">forget</button>
+          </div>
+        </li>`).join("");
+      $(`#${p}AccountList`).querySelectorAll(".acct-row").forEach(row => {
+        const id = row.dataset.id;
+        row.querySelector(".open-btn").onclick = () => this.toggleOpen(id);
+        row.querySelector(".forget-btn").onclick = () => this.forget(id);
+      });
+      this.renderAdvSelect();
+    },
+
+    renderAdvSelect() {
+      const sel = $(`#${p}AdvSelect`);
+      const list = store.list();
+      const prev = this.advId;
+      sel.innerHTML = `<option value="">— pick an account —</option>` +
+        list.map(a => `<option value="${a.id}">${esc(a.displayName) || a.id.slice(0, 8)} · ${a.id.slice(0, 8)}</option>`).join("");
+      if (prev && list.some(a => a.id === prev)) sel.value = prev;
+      else this.advId = sel.value || null;
+    },
+
+    forget(id) {
+      if (this.open.has(id)) this.closePanel(id);
+      store.remove(id);
+      if (this.advId === id) { this.advId = null; localStorage.setItem(`${p}_adv`, ""); this.setAdvStatus(null); }
+      this.renderAccountList();
+      this.log("forgot local account " + id);
+    },
+
+    async refreshAllStatuses() {
+      for (const a of store.list()) {
+        try { store.upsert({ id: a.id, status: (await callApi(`/api/accounts/${a.id}`, a.password)).status }); }
+        catch { store.upsert({ id: a.id, status: "unknown" }); }
+      }
+      this.renderAccountList();
+    },
+
+    // ============== concurrent open panels ==============
+    toggleOpen(id) { this.open.has(id) ? this.closePanel(id) : this.openPanel(id); },
+
+    openPanel(id) {
+      const a = store.get(id);
+      if (!a || this.open.has(id)) return;
+      this.open.set(id, { pollTimer: null, msgTimer: null, checkpointType: null });
+      const container = document.createElement("div");
+      container.className = "acct-panel";
+      container.dataset.id = id;
+      container.innerHTML = `
+        <div class="head">
+          <b>${esc(a.displayName) || "(no name)"}</b>
+          <span class="pill ${statusClass(a.status)}" data-role="status">${esc(a.status) || "unknown"}</span>
+          <button class="tiny secondary" data-action="close">✕ close</button>
+        </div>
+        <div class="hint idline" style="margin-bottom:6px">${id}</div>
+        <div data-role="connect">${hooks.renderConnect(a)}</div>
+        <div class="row" style="margin-top:6px">
+          <div><input data-role="sendTo" placeholder="${hooks.sendToPlaceholder}" /></div>
+        </div>
+        <div class="row">
+          <div><input data-role="sendText" placeholder="message text" /></div>
+          <button class="tiny" data-action="send">send</button>
+        </div>
+        <div class="hint" data-role="sendHint"></div>
+        <ul class="msgs" data-role="messages"></ul>`;
+      $(`#${p}OpenPanels`).appendChild(container);
+      container.addEventListener("click", (e) => this.onPanelClick(id, e));
+      container.addEventListener("change", (e) => this.onPanelChange(id, e));
+      hooks.wirePanel?.(this, id, container);
+      this.renderAccountList();
+      this.refreshPanel(id);
+      const state = this.open.get(id);
+      state.pollTimer = setInterval(() => this.refreshPanel(id), 4000);
+      state.msgTimer = setInterval(() => this.loadPanelMessages(id), 4000);
+    },
+
+    closePanel(id) {
+      const state = this.open.get(id);
+      if (state) { clearInterval(state.pollTimer); clearInterval(state.msgTimer); }
+      this.open.delete(id);
+      this.panelEl(id)?.remove();
+      this.renderAccountList();
+    },
+
+    panelEl(id) { return document.querySelector(`#${p}OpenPanels .acct-panel[data-id="${id}"]`); },
+    panelPart(id, role) { return this.panelEl(id)?.querySelector(`[data-role="${role}"]`); },
+
+    async refreshPanel(id) {
+      const a = store.get(id);
+      const el = this.panelEl(id);
+      if (!a || !el) return;
+      try {
+        const acc = await callApi(`/api/accounts/${id}`, a.password);
+        store.upsert({ id, status: acc.status });
+        this.setPanelStatus(id, acc.status);
+        await hooks.refreshConnect(this, id, acc);
+      } catch (e) {
+        this.setPanelStatus(id, "unknown");
+        this.log(`[${a.displayName || id.slice(0, 8)}] refresh error: ${e.message}`);
+      }
+    },
+
+    setPanelStatus(id, status) {
+      const pill = this.panelPart(id, "status");
+      if (pill) { pill.textContent = status || "unknown"; pill.className = "pill " + statusClass(status); }
+      const row = document.querySelector(`#${p}AccountList .acct-row[data-id="${id}"] .pill`);
+      if (row) { row.textContent = status || "unknown"; row.className = "pill " + statusClass(status); }
+    },
+
+    onPanelClick(id, e) {
+      const btn = e.target.closest("[data-action]");
+      if (!btn) return;
+      const action = btn.dataset.action;
+      if (action === "close") return this.closePanel(id);
+      if (action === "send") return this.sendFromPanel(id);
+      hooks.onAction?.(this, id, action, btn);
+    },
+    onPanelChange(id, e) { hooks.onChange?.(this, id, e.target); },
+
+    async sendFromPanel(id) {
+      const a = store.get(id);
+      const el = this.panelEl(id);
+      const chatId = el.querySelector('[data-role="sendTo"]').value.trim();
+      const text = el.querySelector('[data-role="sendText"]').value.trim();
+      const hint = el.querySelector('[data-role="sendHint"]');
+      if (!chatId || !text) { hint.textContent = "enter a recipient and a message"; return; }
+      hint.textContent = "sending…";
+      try {
+        await callApi(`/api/accounts/${id}/messages`, a.password, { method: "POST", body: JSON.stringify({ chatId, text }) });
+        hint.textContent = "sent ✔";
+        el.querySelector('[data-role="sendText"]').value = "";
+        this.loadPanelMessages(id);
+      } catch (e) { hint.textContent = "failed: " + e.message; }
+    },
+
+    async loadPanelMessages(id) {
+      const a = store.get(id);
+      const ul = this.panelPart(id, "messages");
+      if (!a || !ul) return;
+      try {
+        const rows = await callApi(`/api/accounts/${id}/messages?take=10`, a.password);
+        ul.innerHTML = rows.map(m => `
+          <li>
+            <div class="${m.direction === "inbound" ? "in" : "out"}">${m.direction === "inbound" ? "◀ " : "▶ "}${esc(m.text) || "[no text]"}</div>
+            <div class="meta">${esc(m.chatId)} · ${new Date(m.timestamp).toLocaleTimeString()}</div>
+          </li>`).join("") || '<li class="hint">none yet</li>';
+      } catch { /* transient — next tick retries */ }
+    },
+
+    // ============== advanced (single target account) ==============
+    setAdvAccount(id) {
+      this.advId = id || null;
+      localStorage.setItem(`${p}_adv`, id || "");
+      const a = id ? store.get(id) : null;
+      if (a) {
+        $(`#${p}Path`).value = `/api/accounts/${id}`;
+        hooks.renderEndpoints(this, id);
+        this.setAdvStatus(a.status);
+        this.loadConvos();
+      } else {
+        this.setAdvStatus(null);
+      }
+    },
+    setAdvStatus(status) {
+      const connected = status === "connected";
+      $(`#${p}ApiFs`).classList.toggle("disabled-overlay", !this.advId);
+      $(`#${p}ConvoFs`).classList.toggle("disabled-overlay", !connected);
+      $(`#${p}Convos`).innerHTML = "";
+    },
+    advPassword() { return this.advId ? store.get(this.advId)?.password : null; },
+
+    async createSubscription() {
+      if (!this.advId) return;
+      try {
+        const s = await callApi(`/api/accounts/${this.advId}/webhooks`, this.advPassword(), {
+          method: "POST", body: JSON.stringify({ callbackUrl: $(`#${p}CbUrl`).value.trim() }),
+        });
+        $(`#${p}SubId`).textContent = s.id; $(`#${p}SubSecret`).textContent = s.secret; $(`#${p}SubInfo`).hidden = false;
+        this.log("webhook subscription created " + s.id);
+      } catch (e) { this.log("subscription failed: " + e.message); }
+    },
+
+    async loadConvos() {
+      if (!this.advId) return;
+      try {
+        const rows = await callApi(`/api/accounts/${this.advId}/conversations`, this.advPassword());
+        $(`#${p}Convos`).innerHTML = rows.map(c => `
+          <li style="border-bottom:1px solid var(--line);padding:6px 0">
+            <div>${c.isGroup ? "👥 " : "👤 "}${esc(c.name) || esc(c.chatId)}
+              ${c.unreadCount ? `<span class="pill" style="background:#2563eb;color:#fff">${c.unreadCount}</span>` : ""}</div>
+            <div class="hint">${c.lastMessageDirection === "outbound" ? "▶ " : ""}${esc(c.lastMessagePreview) || ""}
+              ${c.lastMessageAt ? "· " + new Date(c.lastMessageAt).toLocaleString() : ""}</div>
+          </li>`).join("") || '<li class="hint">no conversations yet</li>';
+      } catch (e) { $(`#${p}Convos`).innerHTML = `<li class="hint">error: ${e.message}</li>`; }
+    },
+
+    async sendPlaygroundRequest() {
+      const method = $(`#${p}ReqMethod`).value;
+      const path = $(`#${p}Path`).value.trim();
+      const opts = { method };
+      if (method !== "GET" && /^\/api\/accounts\/[0-9a-f-]{36}\/?$/i.test(path)) {
+        $(`#${p}RespMeta`).innerHTML = `<span class="bad">${method} isn't valid on ${path}</span>`;
+        $(`#${p}RespBody`).textContent = `Did you mean:\n  POST ${path.replace(/\/$/, "")}/messages   (send a message)`;
+        return;
+      }
+      if (method !== "GET" && method !== "DELETE") {
+        try { opts.body = JSON.stringify(JSON.parse($(`#${p}ReqBody`).value)); }
+        catch (e) { $(`#${p}RespMeta`).innerHTML = `<span class="bad">invalid JSON body: ${e.message}</span>`; return; }
+      }
+      const headers = { "Content-Type": "application/json", ...apiKeyHeader() };
+      const pw = this.advPassword(); if (pw) headers["X-Account-Password"] = pw;
+      const t0 = performance.now();
+      let status, ok, bodyText;
+      try {
+        const res = await fetch(path, { headers, ...opts });
+        status = res.status; ok = res.ok;
+        const raw = await res.text();
+        try { bodyText = JSON.stringify(JSON.parse(raw), null, 2); } catch { bodyText = raw; }
+        if (!bodyText) bodyText = status === 404 ? "(404 — no route matches this path)" : status === 405 ? "(405 — wrong method for this path)" : "(empty response body)";
+      } catch (e) { status = 0; ok = false; bodyText = "network error: " + e.message; }
+      const ms = Math.round(performance.now() - t0);
+      $(`#${p}RespMeta`).innerHTML = `<span class="${ok ? "ok" : "bad"}">${status || "ERR"}</span> · ${ms} ms · ${method} ${path}`;
+      $(`#${p}RespBody`).textContent = bodyText;
+      this.history.unshift({ method, path, status, ms, at: new Date().toLocaleTimeString() });
+      this.history = this.history.slice(0, 20);
+      this.renderHistory();
+    },
+    renderHistory() {
+      const el = $(`#${p}History`);
+      if (!this.history.length) { el.innerHTML = "No calls yet."; return; }
+      el.innerHTML = this.history.map(h => `
+        <div class="mono" style="padding:3px 0;border-bottom:1px solid var(--line)">
+          <span class="${h.status >= 200 && h.status < 300 ? "ok" : "bad"}">${h.status || "ERR"}</span>
+          ${h.method} ${h.path} <span class="hint">· ${h.ms}ms · ${h.at}</span>
+        </div>`).join("");
+    },
+  };
+
+  $(`#${p}AdvSelect`).onchange = () => ctl.setAdvAccount($(`#${p}AdvSelect`).value);
+  $(`#${p}SubBtn`).onclick = () => ctl.createSubscription();
+  $(`#${p}RefreshConvos`).onclick = () => ctl.loadConvos();
+  $(`#${p}SendReqBtn`).onclick = () => ctl.sendPlaygroundRequest();
+  $(`#${p}ClearHistBtn`).onclick = () => { ctl.history = []; ctl.renderHistory(); };
+  $(`#${p}RefreshStatusesBtn`).onclick = () => ctl.refreshAllStatuses();
+
+  return ctl;
 }
 
-// ---------- account lifecycle ----------
-function useAccount(id, password) {
-  accountId = id;
-  accountPassword = password;
-  localStorage.setItem("accountId", id);
-  localStorage.setItem("accountPassword", password);
-  $("#accId").textContent = id;
-  $("#apiAcc").textContent = id;
-  $("#connectBtn").disabled = false;
-  $("#logoutBtn").disabled = false;
-  $("#forgetBtn").disabled = false;
-  $("#path").value = `/api/accounts/${id}`;
-  renderEndpoints();
-  loadMessages();
-}
-
-$("#createBtn").onclick = async () => {
-  const password = $("#password").value;
-  if ((password || "").length < 6) { log("password must be at least 6 characters"); return; }
-  try {
-    const a = await api("/api/accounts", {
-      method: "POST",
-      body: JSON.stringify({ provider: "whatsapp", password, displayName: $("#displayName").value }),
-    });
-    useAccount(a.id, password);
-    setStatus(a.status);
-    log("account created " + a.id + " — password stored locally");
-  } catch (e) { log("create failed: " + e.message); }
-};
-
-$("#useExistingBtn").onclick = async () => {
-  const id = $("#existingId").value.trim();
-  const password = $("#password").value;
-  if (!id || !password) { log("enter both the existing account id and its password"); return; }
-  // Verify credentials before adopting them.
-  const saved = { accountId, accountPassword };
-  accountId = id; accountPassword = password;
-  try {
-    const a = await api(`/api/accounts/${id}`);
-    useAccount(id, password);
-    setStatus(a.status);
-    log("using existing account " + id + " (" + a.status + ")");
-    if (a.status === "connected" || a.status === "waiting_for_scan") resumeSession();
-  } catch (e) {
-    accountId = saved.accountId; accountPassword = saved.accountPassword;
-    log("could not use account: " + e.message);
-  }
-};
-
-$("#forgetBtn").onclick = () => {
-  localStorage.removeItem("accountId");
-  localStorage.removeItem("accountPassword");
-  accountId = null; accountPassword = null;
-  $("#accId").textContent = $("#apiAcc").textContent = "—";
-  $("#connectBtn").disabled = $("#logoutBtn").disabled = $("#forgetBtn").disabled = true;
-  resetView();
-  log("forgot local account — id + password cleared");
-};
-
-// ---------- connect / QR ----------
-async function pollConnect() {
-  if (!accountId) return;
-  try {
-    const r = await api(`/api/accounts/${accountId}/connect`);
-    if (r.qrImageDataUrl) { $("#qr").src = r.qrImageDataUrl; $("#qr").hidden = false; }
-    setStatus(r.status);
-    if (r.status === "connected") {
-      clearInterval(pollTimer); pollTimer = null;
-      log("connected ✔"); loadMessages();
+// ================================================================
+// WhatsApp controller
+// ================================================================
+const WA = makeController("wa", {
+  sendToPlaceholder: "491701234567",
+  renderConnect(a) {
+    return `
+      <div class="btns">
+        <button class="tiny" data-action="wa-connect">Get QR / connect</button>
+        <button class="tiny secondary" data-action="wa-logout">Log out</button>
+      </div>
+      <img class="qr" data-role="qr" hidden />`;
+  },
+  async refreshConnect(ctl, id, acc) {
+    if (acc.status === "connected") ctl.panelPart(id, "qr").hidden = true;
+  },
+  async onAction(ctl, id, action, btn) {
+    const a = ctl.store.get(id);
+    if (action === "wa-connect") {
+      try {
+        const r = await callApi(`/api/accounts/${id}/connect`, a.password, { method: "POST" });
+        if (r.qrImageDataUrl) { const img = ctl.panelPart(id, "qr"); img.src = r.qrImageDataUrl; img.hidden = false; }
+        ctl.setPanelStatus(id, r.status);
+        ctl.store.upsert({ id, status: r.status });
+        ctl.log(`[${a.displayName}] connect: ${r.status}`);
+      } catch (e) { ctl.log(`[${a.displayName}] connect failed: ${e.message}`); }
+    } else if (action === "wa-logout") {
+      try { await callApi(`/api/accounts/${id}/logout`, a.password, { method: "POST" }); ctl.log(`[${a.displayName}] logged out`); }
+      catch (e) { ctl.log(`[${a.displayName}] logout: ${e.message}`); }
+      ctl.panelPart(id, "qr").hidden = true;
+      ctl.setPanelStatus(id, "disconnected");
+      ctl.store.upsert({ id, status: "disconnected" });
     }
-  } catch (e) { log("poll error: " + e.message); }
-}
-
-$("#connectBtn").onclick = () => resumeSession({ showQr: true });
-
-// Resume a session. If stored WhatsApp credentials are still valid the connector
-// reconnects silently (no QR). A QR only appears when a fresh scan is required.
-async function resumeSession({ showQr = false } = {}) {
-  try {
-    const r = await api(`/api/accounts/${accountId}/connect`, { method: "POST" });
-    if (r.qrImageDataUrl && (showQr || r.status === "waiting_for_scan")) {
-      $("#qr").src = r.qrImageDataUrl; $("#qr").hidden = false;
+  },
+  renderEndpoints(ctl, id) {
+    const eid = id ?? "{accountId}";
+    const eps = [
+      { m: "GET",  p: `/api/accounts/${eid}`, desc: "Account + connection status" },
+      { m: "GET",  p: `/api/accounts/${eid}/messages`, desc: "Recent messages (all chats)" },
+      { m: "GET",  p: `/api/accounts/${eid}/groups`, desc: "Groups the account is in (grab a JID)" },
+      { m: "POST", p: `/api/accounts/${eid}/messages`, desc: "Send text",
+        body: { chatId: "491701234567", text: "hello from the unified API" } },
+      { m: "POST", p: `/api/accounts/${eid}/messages`, desc: "Send media by URL",
+        body: { chatId: "491701234567", media: { type: "image", url: "https://picsum.photos/600", caption: "look" } } },
+      { m: "POST", p: `/api/accounts/${eid}/reactions`, desc: "React to a message (emoji \"\" removes it)",
+        body: { chatId: "491701234567", targetMessageId: "AC96593C...", emoji: "👍", targetFromMe: false } },
+      { m: "POST", p: `/api/accounts/${eid}/polls`, desc: "Create a poll",
+        body: { chatId: "491701234567", name: "Lunch?", options: ["Pizza", "Sushi", "Salad"], selectableCount: 1 } },
+      { m: "GET",  p: `/api/accounts/${eid}/conversations`, desc: "Inbox — one row per chat" },
+      { m: "GET",  p: `/api/accounts/${eid}/webhooks`, desc: "List webhook subscriptions" },
+      { m: "GET",  p: `/api/accounts/${eid}/connect`, desc: "Current QR / connect status" },
+    ];
+    $("#waEndpoints").innerHTML = "";
+    for (const ep of eps) {
+      const div = document.createElement("div");
+      div.className = "ep";
+      div.innerHTML = `<span class="verb ${ep.m}">${ep.m}</span><span class="path" title="${ep.p}">${ep.p}</span>`;
+      div.onclick = () => {
+        $("#waReqMethod").value = ep.m; $("#waPath").value = ep.p;
+        if (ep.body) $("#waReqBody").value = JSON.stringify(ep.body, null, 2);
+        ctl.log(`loaded ${ep.m} ${ep.p} — ${ep.desc}`);
+      };
+      $("#waEndpoints").appendChild(div);
     }
-    setStatus(r.status);
-    log(r.status === "connected" ? "reconnected without QR ✔" : "connect: " + r.status);
-    clearInterval(pollTimer);
-    pollTimer = setInterval(pollConnect, 2000);
-  } catch (e) { log("connect failed: " + e.message); }
-}
-
-$("#logoutBtn").onclick = async () => {
-  try {
-    await api(`/api/accounts/${accountId}/logout`, { method: "POST" });
-    log("logged out — WhatsApp session ended and credentials wiped");
-  } catch (e) { log("logout: " + e.message); }
-  resetView({ keepStatus: true });
-  setStatus("disconnected");
-};
-
-// ---------- webhook subscription ----------
-$("#subBtn").onclick = async () => {
-  const s = await api(`/api/accounts/${accountId}/webhooks`, {
-    method: "POST",
-    body: JSON.stringify({ callbackUrl: $("#cbUrl").value.trim() }),
-  });
-  $("#subId").textContent = s.id;
-  $("#subSecret").textContent = s.secret;
-  $("#subInfo").hidden = false;
-  log("webhook subscription created " + s.id);
-  renderEndpoints();
-};
-
-// ---------- send a message (text / file / poll) ----------
-let sendMode = "text";
-function setSendMode(m) {
-  sendMode = m;
-  $("#textMode").hidden = m !== "text";
-  $("#fileMode").hidden = m !== "file";
-  $("#pollMode").hidden = m !== "poll";
-  for (const [mode, btn] of [["text", "#modeTextBtn"], ["file", "#modeFileBtn"], ["poll", "#modePollBtn"]])
-    $(btn).className = "tiny" + (m === mode ? "" : " secondary");
-}
-$("#modeTextBtn").onclick = () => setSendMode("text");
-$("#modeFileBtn").onclick = () => setSendMode("file");
-$("#modePollBtn").onclick = () => setSendMode("poll");
-
-const fileToBase64 = file => new Promise((resolve, reject) => {
-  const r = new FileReader();
-  r.onload = () => resolve(String(r.result).split(",")[1]);
-  r.onerror = reject;
-  r.readAsDataURL(file);
+  },
 });
 
-function mediaTypeFor(mime) {
-  if (mime.startsWith("image/")) return "image";
-  if (mime.startsWith("video/")) return "video";
-  if (mime.startsWith("audio/")) return "audio";
-  return "document";
-}
-
-$("#doSendBtn").onclick = async () => {
-  const chatId = $("#sendTo").value.trim();
-  if (!chatId) { $("#sendHint").textContent = "enter a recipient"; return; }
-
-  let path = `/api/accounts/${accountId}/messages`, body;
-  if (sendMode === "text") {
-    const text = $("#sendText").value;
-    if (!text) { $("#sendHint").textContent = "enter a message"; return; }
-    body = { chatId, text };
-    const replyTo = $("#sendReplyTo").value.trim();
-    if (replyTo) body.replyToMessageId = replyTo;
-    const mentions = $("#sendMentions").value.split(",").map(s => s.trim()).filter(Boolean);
-    if (mentions.length) body.mentions = mentions;
-  } else if (sendMode === "poll") {
-    const name = $("#pollName").value.trim();
-    const options = $("#pollOptions").value.split("\n").map(s => s.trim()).filter(Boolean);
-    if (!name || options.length < 2) { $("#sendHint").textContent = "poll needs a question and 2+ options"; return; }
-    path = `/api/accounts/${accountId}/polls`;
-    body = { chatId, name, options, selectableCount: Math.max(1, parseInt($("#pollSelectable").value) || 1) };
-  } else {
-    const file = $("#sendFile").files[0];
-    if (!file) { $("#sendHint").textContent = "choose a file"; return; }
-    if (file.size > 25 * 1024 * 1024) { $("#sendHint").textContent = "file too large (max 25 MB)"; return; }
-    $("#sendHint").textContent = "reading file…";
-    const dataBase64 = await fileToBase64(file);
-    const type = mediaTypeFor(file.type || "");
-    body = { chatId, media: {
-      type, dataBase64,
-      fileName: file.name,
-      mimeType: file.type || null,
-      caption: $("#sendCaption").value || null,
-      ptt: type === "audio" && $("#sendPtt").checked,
-    }};
-  }
-
-  $("#doSendBtn").disabled = true;
-  $("#sendHint").textContent = "sending…";
+$("#waCreateBtn").onclick = async () => {
+  const password = $("#waNewPass").value;
+  if ((password || "").length < 6) { WA.log("password must be at least 6 characters"); return; }
   try {
-    const r = await api(path, { method: "POST", body: JSON.stringify(body) });
-    $("#sendHint").textContent = "sent ✔ " + (r.id || r.status || "");
-    log("sent " + sendMode + " to " + chatId);
-    if (sendMode === "file") { $("#sendFile").value = ""; $("#sendCaption").value = ""; }
-    if (sendMode === "text") $("#sendReplyTo").value = "";
-    loadMessages();
-  } catch (e) {
-    $("#sendHint").textContent = "failed: " + e.message;
-    log("send failed: " + e.message);
-  } finally {
-    $("#doSendBtn").disabled = false;
-  }
+    const a = await callApi("/api/accounts", null, { method: "POST", body: JSON.stringify({ provider: "whatsapp", password, displayName: $("#waNewName").value }) });
+    WA.store.upsert({ id: a.id, password, displayName: $("#waNewName").value, status: a.status, provider: "whatsapp" });
+    WA.renderAccountList();
+    WA.openPanel(a.id);
+    WA.log("account created " + a.id);
+  } catch (e) { WA.log("create failed: " + e.message); }
+};
+$("#waUseExistingBtn").onclick = async () => {
+  const id = $("#waExistingId").value.trim(), password = $("#waExistingPass").value;
+  if (!id || !password) { WA.log("enter both the account id and its password"); return; }
+  try {
+    const a = await callApi(`/api/accounts/${id}`, password);
+    WA.store.upsert({ id, password, displayName: a.displayName || id.slice(0, 8), status: a.status, provider: "whatsapp" });
+    WA.renderAccountList();
+    WA.openPanel(id);
+    WA.log("using existing account " + id + " (" + a.status + ")");
+  } catch (e) { WA.log("could not use account: " + e.message); }
+};
+$("#waRefreshDbg").onclick = async () => {
+  try {
+    const rows = await callApi("/api/whatsapp/debug/events", null);
+    $("#waDbg").textContent = Array.isArray(rows) && rows.length
+      ? rows.map(r => `${r.at?.slice(11, 19)}  ${JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => k !== "at")))}`).join("\n")
+      : "(no inbound events recorded yet)";
+  } catch (e) { $("#waDbg").textContent = "error: " + e.message; }
 };
 
-// ---------- endpoint catalogue (populates the playground) ----------
-function endpointList() {
-  const id = accountId ?? "{accountId}";
-  return [
-    { m: "GET",    p: `/api/accounts/${id}`,          desc: "Account + connection status" },
-    { m: "GET",    p: `/api/accounts/${id}/messages`, desc: "Recent messages (all chats)" },
-    { m: "GET",    p: `/api/accounts/${id}/messages?direction=inbound&take=100`, desc: "Inbound only" },
-    { m: "GET",    p: `/api/accounts/${id}/messages?chatId=120363000000000000@g.us`, desc: "One conversation — edit the chatId" },
-    { m: "GET",    p: `/api/accounts/${id}/groups`,   desc: "Groups the account is in (grab a JID)" },
-    { m: "POST",   p: `/api/accounts/${id}/messages`, desc: "Send text (chatId = number or <jid>@g.us)",
-      body: { chatId: "491701234567", text: "hello from the unified API" } },
-    { m: "POST",   p: `/api/accounts/${id}/messages`, desc: "Send media by URL (image/video/audio/document)",
-      body: { chatId: "491701234567", media: { type: "image", url: "https://picsum.photos/600", caption: "look" } } },
-    { m: "POST",   p: `/api/accounts/${id}/messages`, desc: "Reply + mention",
-      body: { chatId: "491701234567", text: "@49999 replying", replyToMessageId: "AC96593C...", mentions: ["49999@s.whatsapp.net"] } },
-    { m: "POST",   p: `/api/accounts/${id}/reactions`, desc: "React to a message (emoji \"\" removes it)",
-      body: { chatId: "491701234567", targetMessageId: "AC96593C...", emoji: "👍", targetFromMe: false } },
-    { m: "POST",   p: `/api/accounts/${id}/polls`, desc: "Create a poll",
-      body: { chatId: "491701234567", name: "Lunch?", options: ["Pizza", "Sushi", "Salad"], selectableCount: 1 } },
-    { m: "GET",    p: `/api/accounts/${id}/conversations`, desc: "Inbox — one row per chat, unread counts" },
-    { m: "GET",    p: `/api/accounts/${id}/groups/120363000000000000@g.us`, desc: "Group metadata + participants — edit the JID" },
-    { m: "GET",    p: `/api/accounts/${id}/webhooks`, desc: "List webhook subscriptions" },
-    { m: "POST",   p: `/api/accounts/${id}/webhooks`, desc: "Create webhook subscription",
-      body: { callbackUrl: "https://webhook.site/xxxx" } },
-    { m: "GET",    p: `/api/accounts/${id}/connect`,  desc: "Current QR / connect status" },
-  ];
-}
-
-function renderEndpoints() {
-  $("#endpoints").innerHTML = "";
-  for (const ep of endpointList()) {
-    const div = document.createElement("div");
-    div.className = "ep";
-    div.innerHTML = `<span class="verb ${ep.m}">${ep.m}</span>
-                     <span class="path" title="${ep.p}">${ep.p}</span>`;
-    div.onclick = () => {
-      $("#method").value = ep.m;
-      $("#path").value = ep.p;
-      if (ep.body) $("#body").value = JSON.stringify(ep.body, null, 2);
-      $("#path").scrollIntoView({ behavior: "smooth", block: "center" });
-      log(`loaded ${ep.m} ${ep.p} — ${ep.desc}`);
-    };
-    $("#endpoints").appendChild(div);
-  }
-}
-
-// ---------- playground ----------
-$("#sendReqBtn").onclick = async () => {
-  const method = $("#method").value;
-  const path = $("#path").value.trim();
-  const opts = { method };
-
-  // Common mistake: POST/DELETE to the bare account path (only GET lives there).
-  if (method !== "GET" && /^\/api\/accounts\/[0-9a-f-]{36}\/?$/i.test(path)) {
-    $("#respMeta").innerHTML =
-      `<span class="bad">${method} isn't valid on ${path}</span>`;
-    $("#respBody").textContent =
-      `Did you mean:\n  POST ${path.replace(/\/$/, "")}/messages   (send a message)\n\n` +
-      `Click an endpoint on the left to load the right method + path + body.`;
-    return;
-  }
-  if (method !== "GET" && method !== "DELETE") {
-    try { opts.body = JSON.stringify(JSON.parse($("#body").value)); }
-    catch (e) { $("#respMeta").innerHTML = `<span class="bad">invalid JSON body: ${e.message}</span>`; return; }
-  }
-  const t0 = performance.now();
-  let status, ok, bodyText;
-  try {
-    const res = await fetch(path, { headers: authHeaders(), ...opts });
-    status = res.status; ok = res.ok;
-    const raw = await res.text();
-    try { bodyText = JSON.stringify(JSON.parse(raw), null, 2); } catch { bodyText = raw; }
-    if (!bodyText) bodyText = status === 404 ? "(404 — no route matches this path)"
-      : status === 405 ? "(405 — wrong method for this path)"
-      : "(empty response body)";
-  } catch (e) {
-    status = 0; ok = false; bodyText = "network error: " + e.message;
-  }
-  const ms = Math.round(performance.now() - t0);
-  $("#respMeta").innerHTML =
-    `<span class="${ok ? "ok" : "bad"}">${status || "ERR"}</span> · ${ms} ms · ${method} ${path}`;
-  $("#respBody").textContent = bodyText;
-
-  history.unshift({ method, path, status, ms, at: new Date().toLocaleTimeString() });
-  history = history.slice(0, 20);
-  renderHistory();
-  if (path.includes("/messages")) loadMessages();
-};
-
-function renderHistory() {
-  if (!history.length) { $("#history").innerHTML = "No calls yet."; return; }
-  $("#history").innerHTML = history.map(h =>
-    `<div class="mono" style="padding:3px 0;border-bottom:1px solid var(--line)">
-       <span class="${h.status >= 200 && h.status < 300 ? "ok" : "bad"}">${h.status || "ERR"}</span>
-       ${h.method} ${h.path} <span class="hint">· ${h.ms}ms · ${h.at}</span>
-     </div>`).join("");
-}
-$("#clearHistBtn").onclick = () => { history = []; renderHistory(); };
-
-// ---------- live messages ----------
-async function loadMessages() {
-  if (!accountId) return;
-  try {
-    const rows = await api(`/api/accounts/${accountId}/messages?take=30`);
-    const esc = s => (s ?? "").replace(/[<>&]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
-    const renderAtt = a => {
-      if (!a.url) return `<div class="hint">📎 ${a.type}${a.fileName ? " — " + esc(a.fileName) : ""} (no URL — download failed on connector)</div>`;
-      if (a.type === "image" || a.type === "sticker")
-        return `<a href="${a.url}" target="_blank"><img src="${a.url}" style="max-width:180px;max-height:180px;border-radius:6px;margin-top:4px"></a>`;
-      if (a.type === "video")
-        return `<video src="${a.url}" controls style="max-width:220px;border-radius:6px;margin-top:4px"></video>`;
-      if (a.type === "audio")
-        return `<audio src="${a.url}" controls style="margin-top:4px"></audio>`;
-      return `<div style="margin-top:4px">📄 <a href="${a.url}" target="_blank">${esc(a.fileName) || a.type}</a></div>`;
-    };
-    $("#messages").innerHTML = rows.map((m, i) => `
-      <li data-i="${i}">
-        ${m.replyToMessageId ? `<div class="hint" style="border-left:2px solid var(--line2);padding-left:6px">↩︎ ${esc(m.replyToText) || m.replyToMessageId}</div>` : ""}
-        <div class="${m.direction === "inbound" ? "in" : "out"}">
-          ${m.direction === "inbound" ? "◀ " : "▶ "}${m.pollName ? "📊 " + esc(m.pollName) : (m.text ? esc(m.text) : (m.attachments?.length ? "" : "[no text]"))}
+// ================================================================
+// LinkedIn controller
+// ================================================================
+const LI = makeController("li", {
+  sendToPlaceholder: "thread id (2-…==) or member URN",
+  renderConnect(a) {
+    return `
+      <select data-role="li-method">
+        <option value="reconnect">Reconnect (use saved session)</option>
+        <option value="cookieHeader">Full cookie header (recommended)</option>
+        <option value="fields">li_at + JSESSIONID</option>
+        <option value="password">Email + password (needs Playwright)</option>
+      </select>
+      <div data-role="li-rowCookieHeader">
+        <textarea data-role="li-cookieHeader" style="min-height:50px" placeholder='li_at=...; JSESSIONID="ajax:..."; ...'></textarea>
+      </div>
+      <div data-role="li-rowFields" hidden>
+        <input data-role="li-at" placeholder="li_at" />
+        <input data-role="li-jsession" placeholder='JSESSIONID (ajax:...)' />
+      </div>
+      <div data-role="li-rowPassword" hidden>
+        <input data-role="li-user" placeholder="email" />
+        <input data-role="li-pass" type="password" placeholder="password" />
+      </div>
+      <input data-role="li-proxy" placeholder="proxy URL (blank only for a managed proxy pool)" />
+      <label style="display:flex;gap:6px;align-items:center;margin:2px 0 8px">
+        <input type="checkbox" data-role="li-consent" style="width:auto;margin:0"> I understand the account-restriction risk
+      </label>
+      <div class="btns">
+        <button class="tiny" data-action="li-connect">Connect</button>
+        <button class="tiny secondary" data-action="li-logout">Log out</button>
+      </div>
+      <div data-role="li-challengeRow" hidden style="margin-top:6px;border-top:1px solid var(--line);padding-top:6px">
+        <div data-role="li-checkpointMsg" class="hint" style="margin-bottom:4px"></div>
+        <div data-role="li-codeEntry" class="row">
+          <input data-role="li-challengeCode" placeholder="123456" />
+          <button class="tiny secondary" data-action="li-challenge">Submit code</button>
         </div>
-        ${m.pollOptions?.length ? `<div class="hint">${m.pollOptions.map(o => "• " + esc(o)).join("<br>")}</div>` : ""}
-        ${(m.attachments ?? []).map(renderAtt).join("")}
-        ${m.mentions?.length ? `<div class="hint">@ ${m.mentions.map(esc).join(", ")}</div>` : ""}
-        <div class="meta">${esc(m.chatId)}${m.direction === "inbound" ? " · from " + esc(m.senderId) : ""} · ${new Date(m.timestamp).toLocaleString()}
-          ${m.providerMessageId ? `<code style="font-size:10px">${m.providerMessageId}</code>` : ""}</div>
-        ${m.providerMessageId ? `<div class="react-bar" data-i="${i}">
-          ${["👍","❤️","😂","😮","😢","🙏"].map(e => `<button class="tiny secondary rx" data-e="${e}">${e}</button>`).join("")}
-          <button class="tiny secondary rx" data-e="">clear</button>
-          <button class="tiny secondary reply-btn">↩︎ reply</button>
-        </div>` : ""}
-      </li>`).join("") || '<li class="hint">none yet</li>';
-
-    lastRows = rows;
-    document.querySelectorAll("#messages .rx").forEach(btn => {
-      btn.onclick = () => reactTo(rows[+btn.closest(".react-bar").dataset.i], btn.dataset.e);
-    });
-    document.querySelectorAll("#messages .reply-btn").forEach(btn => {
-      btn.onclick = () => {
-        const m = rows[+btn.closest(".react-bar").dataset.i];
-        setSendMode("text");
-        $("#sendTo").value = m.chatId;
-        $("#sendReplyTo").value = m.providerMessageId;
-        $("#sendText").focus();
-        $("#sendHint").textContent = "replying to " + m.providerMessageId;
+      </div>`;
+  },
+  wirePanel(ctl, id, container) {
+    container.querySelector('[data-role="li-method"]').dispatchEvent(new Event("change", { bubbles: true }));
+    // Prefill the last-used proxy from the DB (still editable) so it doesn't
+    // need to be remembered/retyped on every reconnect.
+    const a = ctl.store.get(id);
+    callApi(`/api/accounts/${id}`, a.password)
+      .then((acc) => { if (acc.proxyUrl) container.querySelector('[data-role="li-proxy"]').value = acc.proxyUrl; })
+      .catch(() => {});
+  },
+  onChange(ctl, id, target) {
+    if (target.dataset.role !== "li-method") return;
+    const el = ctl.panelEl(id);
+    const m = target.value;
+    el.querySelector('[data-role="li-rowCookieHeader"]').hidden = m !== "cookieHeader";
+    el.querySelector('[data-role="li-rowFields"]').hidden = m !== "fields";
+    el.querySelector('[data-role="li-rowPassword"]').hidden = m !== "password";
+    el.querySelector('[data-action="li-connect"]').textContent = m === "password" ? "Log in" : "Connect";
+    el.querySelector('[data-role="li-proxy"]').placeholder = m === "reconnect"
+      ? "proxy URL (blank reuses the saved one)"
+      : "proxy URL (blank only for a managed proxy pool)";
+  },
+  async refreshConnect(ctl, id, acc) {
+    try {
+      const r = await callApi(`/api/accounts/${id}/connect`, ctl.store.get(id).password);
+      liShowCheckpoint(ctl, id, r.checkpoint ? (r.checkpointType || "otp") : null);
+    } catch { /* transient */ }
+  },
+  async onAction(ctl, id, action, btn) {
+    const a = ctl.store.get(id);
+    const el = ctl.panelEl(id);
+    if (action === "li-connect") {
+      if (!el.querySelector('[data-role="li-consent"]').checked) { ctl.log("please acknowledge the account-restriction risk"); return; }
+      const method = el.querySelector('[data-role="li-method"]').value;
+      const body = {};
+      if (method === "reconnect") {
+        // No credentials at all — the connector reuses the stored cookie jar,
+        // or (if that's gone) the saved encrypted username/password, so a
+        // previously-connected account never needs re-entering anything.
+      } else if (method === "cookieHeader") {
+        body.cookieHeader = el.querySelector('[data-role="li-cookieHeader"]').value.trim();
+        if (!body.cookieHeader.includes("li_at=")) { ctl.log("paste the full cookie header (must contain li_at=)"); return; }
+      } else if (method === "fields") {
+        body.li_at = el.querySelector('[data-role="li-at"]').value.trim();
+        body.jsessionid = el.querySelector('[data-role="li-jsession"]').value.trim();
+        if (!body.li_at || !body.jsessionid) { ctl.log("li_at and JSESSIONID are both required"); return; }
+      } else {
+        body.username = el.querySelector('[data-role="li-user"]').value.trim();
+        body.password = el.querySelector('[data-role="li-pass"]').value;
+        if (!body.username || !body.password) { ctl.log("email and password are both required"); return; }
+      }
+      const proxyUrl = el.querySelector('[data-role="li-proxy"]').value.trim();
+      if (proxyUrl) body.proxyUrl = proxyUrl;
+      btn.disabled = true;
+      const prevLabel = btn.textContent;
+      btn.textContent = method === "password" ? "Logging in…" : "Connecting…";
+      try {
+        const r = await callApi(`/api/accounts/${id}/connect`, a.password, { method: "POST", body: JSON.stringify(body) });
+        el.querySelector('[data-role="li-cookieHeader"]').value = "";
+        el.querySelector('[data-role="li-at"]').value = "";
+        el.querySelector('[data-role="li-jsession"]').value = "";
+        el.querySelector('[data-role="li-pass"]').value = "";
+        liShowCheckpoint(ctl, id, r.checkpoint ? (r.checkpointType || "otp") : null);
+        ctl.log(`[${a.displayName}] ` + (r.checkpoint ? "checkpoint: " + (r.checkpointType || "otp") : "connect: " + r.status));
+        ctl.setPanelStatus(id, r.status);
+        ctl.store.upsert({ id, status: r.status });
+      } catch (e) { ctl.log(`[${a.displayName}] connect failed: ${e.message}`); }
+      finally { btn.disabled = false; btn.textContent = prevLabel; }
+    } else if (action === "li-logout") {
+      try { await callApi(`/api/accounts/${id}/logout`, a.password, { method: "POST" }); ctl.log(`[${a.displayName}] logged out`); }
+      catch (e) { ctl.log(`[${a.displayName}] logout: ${e.message}`); }
+      liShowCheckpoint(ctl, id, null);
+      ctl.setPanelStatus(id, "disconnected");
+      ctl.store.upsert({ id, status: "disconnected" });
+    } else if (action === "li-challenge") {
+      const code = el.querySelector('[data-role="li-challengeCode"]').value.trim();
+      if (!code) { ctl.log("enter the checkpoint code"); return; }
+      btn.disabled = true;
+      try {
+        const r = await callApi(`/api/accounts/${id}/connect`, a.password, { method: "POST", body: JSON.stringify({ challengeCode: code }) });
+        el.querySelector('[data-role="li-challengeCode"]').value = "";
+        liShowCheckpoint(ctl, id, r.checkpoint ? (r.checkpointType || "otp") : null);
+        ctl.log(`[${a.displayName}] ` + (r.checkpoint ? "another checkpoint step: " + (r.checkpointType || "otp") : "checkpoint cleared: " + r.status));
+        ctl.setPanelStatus(id, r.status);
+        ctl.store.upsert({ id, status: r.status });
+      } catch (e) { ctl.log(`[${a.displayName}] checkpoint failed: ${e.message}`); }
+      finally { btn.disabled = false; }
+    }
+  },
+  renderEndpoints(ctl, id) {
+    const eid = id ?? "{accountId}";
+    const eps = [
+      { m: "GET",  p: `/api/accounts/${eid}`, desc: "Account + connection status" },
+      { m: "GET",  p: `/api/accounts/${eid}/messages`, desc: "Recent messages (all threads)" },
+      { m: "POST", p: `/api/accounts/${eid}/messages`, desc: "Send text", body: { chatId: "2-AbCdEf==", text: "hello from the unified API" } },
+      { m: "POST", p: `/api/accounts/${eid}/messages`, desc: "Send media by URL (file attachment)",
+        body: { chatId: "2-AbCdEf==", media: { type: "document", url: "https://picsum.photos/600", caption: "look", fileName: "photo.jpg" } } },
+      { m: "GET",  p: `/api/accounts/${eid}/conversations`, desc: "Inbox — one row per thread" },
+      { m: "GET",  p: `/api/accounts/${eid}/webhooks`, desc: "List webhook subscriptions" },
+      { m: "GET",  p: `/api/accounts/${eid}/connect`, desc: "Current connect / checkpoint status" },
+      { m: "GET",  p: `/api/accounts/${eid}/feed`, desc: "Own home feed (fetches live, stores + dedupes)" },
+      { m: "GET",  p: `/api/accounts/${eid}/posts`, desc: "My own posts (no profile URN needed)" },
+      { m: "GET",  p: `/api/accounts/${eid}/profiles/urn:li:fsd_profile:XYZ/posts`, desc: "A member's posts — edit the profile URN" },
+      { m: "GET",  p: `/api/accounts/${eid}/posts/urn:li:ugcPost:XYZ/reactions`, desc: "Who reacted — use the post's shareUrn field (NOT providerPostUrn, that silently returns empty)" },
+      { m: "GET",  p: `/api/accounts/${eid}/posts/urn:li:ugcPost:XYZ/reposts`, desc: "Who reposted, name + profile URN (no timestamp) — use shareUrn, not providerPostUrn" },
+      { m: "GET",  p: `/api/accounts/${eid}/comments?socialDetailUrn=urn:li:fsd_socialDetail:XYZ`, desc: "Who commented + what they wrote — use a post's socialDetailUrn field, not its urn" },
+      { m: "POST", p: `/api/accounts/${eid}/posts/react`, desc: "React to a post",
+        body: { postUrn: "urn:li:activity:123", reactionType: "LIKE" } },
+      { m: "POST", p: `/api/accounts/${eid}/posts/comment`, desc: "Comment on a post",
+        body: { postUrn: "urn:li:activity:123", text: "Great post!" } },
+      { m: "GET",  p: `/api/accounts/${eid}/notifications`, desc: "Notifications synced in by the poller" },
+      { m: "GET",  p: `/api/accounts/${eid}/linkedin/debug/screenshots`, desc: "Login-failure screenshot filenames" },
+    ];
+    $("#liEndpoints").innerHTML = "";
+    for (const ep of eps) {
+      const div = document.createElement("div");
+      div.className = "ep";
+      div.innerHTML = `<span class="verb ${ep.m}">${ep.m}</span><span class="path" title="${ep.p}">${ep.p}</span>`;
+      div.onclick = () => {
+        $("#liReqMethod").value = ep.m; $("#liPath").value = ep.p;
+        if (ep.body) $("#liReqBody").value = JSON.stringify(ep.body, null, 2);
+        ctl.log(`loaded ${ep.m} ${ep.p} — ${ep.desc}`);
       };
-    });
-  } catch (e) { log("load messages: " + e.message); }
-}
-let lastRows = [];
+      $("#liEndpoints").appendChild(div);
+    }
+  },
+});
 
-async function reactTo(m, emoji) {
-  if (!m?.providerMessageId) return;
-  const isGroup = m.chatId.includes("@g.us");
+function liShowCheckpoint(ctl, id, type) {
+  const el = ctl.panelEl(id);
+  if (!el) return;
+  const row = el.querySelector('[data-role="li-challengeRow"]');
+  if (!type) { row.hidden = true; return; }
+  row.hidden = false;
+  const codeEntry = el.querySelector('[data-role="li-codeEntry"]');
+  const msg = el.querySelector('[data-role="li-checkpointMsg"]');
+  if (type === "captcha") {
+    codeEntry.hidden = true;
+    msg.innerHTML = "<b>LinkedIn is asking for a CAPTCHA.</b> Switch to <b>Full cookie header</b> above and reconnect.";
+    const sel = el.querySelector('[data-role="li-method"]');
+    sel.value = "cookieHeader"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+  } else if (type === "in_app") {
+    codeEntry.hidden = true;
+    msg.innerHTML = "<b>Open your LinkedIn mobile app</b> and approve the sign-in. Updates automatically.";
+  } else {
+    codeEntry.hidden = false;
+    msg.textContent = type === "2fa" ? "Enter the 6-digit authenticator code." : "Enter the emailed / texted one-time code.";
+  }
+}
+
+$("#liCreateBtn").onclick = async () => {
+  const password = $("#liNewPass").value;
+  if ((password || "").length < 6) { LI.log("password must be at least 6 characters"); return; }
   try {
-    await api(`/api/accounts/${accountId}/reactions`, {
-      method: "POST",
-      body: JSON.stringify({
-        chatId: m.chatId,
-        targetMessageId: m.providerMessageId,
-        targetFromMe: m.direction === "outbound",
-        targetParticipant: isGroup && m.direction === "inbound" ? m.senderId : null,
-        emoji,
-      }),
-    });
-    log((emoji ? "reacted " + emoji : "cleared reaction") + " on " + m.providerMessageId);
-  } catch (e) { log("react failed: " + e.message); }
-}
-$("#refreshMsgs").onclick = loadMessages;
-setInterval(loadMessages, 4000);
-
-// ---------- conversations (inbox) ----------
-async function loadConvos() {
-  if (!accountId) return;
+    const a = await callApi("/api/accounts", null, { method: "POST", body: JSON.stringify({ provider: "linkedin", password, displayName: $("#liNewName").value }) });
+    LI.store.upsert({ id: a.id, password, displayName: $("#liNewName").value, status: a.status, provider: "linkedin" });
+    LI.renderAccountList();
+    LI.openPanel(a.id);
+    LI.log("account created " + a.id);
+  } catch (e) { LI.log("create failed: " + e.message); }
+};
+$("#liUseExistingBtn").onclick = async () => {
+  const id = $("#liExistingId").value.trim(), password = $("#liExistingPass").value;
+  if (!id || !password) { LI.log("enter both the account id and its password"); return; }
   try {
-    const rows = await api(`/api/accounts/${accountId}/conversations`);
-    const esc = s => (s ?? "").replace(/[<>&]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
-    $("#convos").innerHTML = rows.map(c => `
-      <li style="border-bottom:1px solid var(--line);padding:6px 0;cursor:pointer" data-chat="${esc(c.chatId)}">
-        <div>${c.isGroup ? "👥 " : "👤 "}${esc(c.name) || esc(c.chatId)}
-          ${c.unreadCount ? `<span class="pill" style="background:#2563eb;color:#fff">${c.unreadCount}</span>` : ""}</div>
-        <div class="hint">${c.lastMessageDirection === "outbound" ? "▶ " : ""}${esc(c.lastMessagePreview) || ""}
-          ${c.lastMessageAt ? "· " + new Date(c.lastMessageAt).toLocaleString() : ""}</div>
-        <button class="tiny secondary mark-read" style="margin-top:3px">mark read</button>
-      </li>`).join("") || '<li class="hint">no conversations yet</li>';
-
-    document.querySelectorAll("#convos li[data-chat]").forEach(li => {
-      const chat = li.dataset.chat;
-      li.querySelector("div").onclick = () => {
-        $("#sendTo").value = chat;
-        $("#path").value = `/api/accounts/${accountId}/messages?chatId=${chat}`;
-        $("#method").value = "GET";
-        log("selected conversation " + chat);
-      };
-      li.querySelector(".mark-read").onclick = async (e) => {
-        e.stopPropagation();
-        try { await api(`/api/accounts/${accountId}/conversations/${encodeURIComponent(chat)}/read`, { method: "POST" }); loadConvos(); }
-        catch (err) { log("mark read: " + err.message); }
-      };
-    });
-  } catch (e) { $("#convos").innerHTML = `<li class="hint">error: ${e.message}</li>`; }
-}
-$("#refreshConvos").onclick = loadConvos;
-setInterval(() => { if (accountId && accountPassword) loadConvos(); }, 6000);
-
-async function loadDebug() {
+    const a = await callApi(`/api/accounts/${id}`, password);
+    LI.store.upsert({ id, password, displayName: a.displayName || id.slice(0, 8), status: a.status, provider: "linkedin" });
+    LI.renderAccountList();
+    LI.openPanel(id);
+    LI.log("using existing account " + id + " (" + a.status + ")");
+  } catch (e) { LI.log("could not use account: " + e.message); }
+};
+$("#liRefreshDbg").onclick = async () => {
   try {
-    const rows = await api("/api/whatsapp/debug/events");
-    $("#dbg").textContent = Array.isArray(rows) && rows.length
-      ? rows.map(r => `${r.at?.slice(11, 19)}  ${JSON.stringify(
-          Object.fromEntries(Object.entries(r).filter(([k]) => k !== "at")))}`).join("\n")
-      : "(no inbound events recorded yet — send yourself a message)";
-  } catch (e) { $("#dbg").textContent = "error: " + e.message; }
-}
-$("#refreshDbg").onclick = loadDebug;
+    const rows = await callApi("/api/linkedin/debug/events", null);
+    $("#liDbg").textContent = Array.isArray(rows) && rows.length
+      ? rows.map(r => `${r.at?.slice(11, 19)}  ${JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => k !== "at")))}`).join("\n")
+      : "(no connector activity recorded yet)";
+  } catch (e) { $("#liDbg").textContent = "error: " + e.message; }
+};
+$("#liLoadShotBtn").onclick = async () => {
+  if (!LI.advId) { LI.log("pick a target account in Advanced tools first"); return; }
+  try {
+    const res = await fetch(`/api/accounts/${LI.advId}/linkedin/debug/screenshot`, { headers: { ...apiKeyHeader(), "X-Account-Password": LI.advPassword() || "" } });
+    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || res.statusText); }
+    const blob = await res.blob();
+    $("#liShotImg").src = URL.createObjectURL(blob);
+    $("#liShotImg").hidden = false;
+    LI.log("loaded latest debug screenshot");
+  } catch (e) { LI.log("screenshot: " + e.message); }
+};
 
 // ---------- boot ----------
-renderEndpoints();
-renderHistory();
-if (accountId && accountPassword) {
-  $("#accId").textContent = $("#apiAcc").textContent = accountId;
-  $("#connectBtn").disabled = $("#logoutBtn").disabled = $("#forgetBtn").disabled = false;
-  $("#path").value = `/api/accounts/${accountId}`;
-  api(`/api/accounts/${accountId}`)
-    .then(a => {
-      setStatus(a.status);
-      loadMessages();
-      // Session persists across reloads — resume it without asking for a QR again.
-      if (["connected", "waiting_for_scan", "pending"].includes(a.status)) resumeSession();
-    })
-    .catch(e => {
-      log("saved account no longer valid (" + e.message + ")");
-      localStorage.removeItem("accountId"); localStorage.removeItem("accountPassword");
-      accountId = accountPassword = null;
-      $("#connectBtn").disabled = $("#logoutBtn").disabled = $("#forgetBtn").disabled = true;
-      setStatus("no account");
-    });
-} else {
-  setStatus("no account");
-}
+WA.renderAccountList();
+LI.renderAccountList();
+WA.renderHistory();
+LI.renderHistory();
+WA.hooks.renderEndpoints(WA, null);
+LI.hooks.renderEndpoints(LI, null);
+if (WA.advId) WA.setAdvAccount(WA.advId);
+if (LI.advId) LI.setAdvAccount(LI.advId);
 </script>
 </body>
 </html>

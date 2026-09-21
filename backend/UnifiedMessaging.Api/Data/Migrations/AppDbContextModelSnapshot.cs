@@ -23,6 +23,31 @@ namespace UnifiedMessaging.Api.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.Client", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ApiKeyHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApiKeyHash")
+                        .IsUnique();
+
+                    b.ToTable("Clients");
+                });
+
             modelBuilder.Entity("UnifiedMessaging.Api.Models.Conversation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -71,10 +96,53 @@ namespace UnifiedMessaging.Api.Data.Migrations
                     b.ToTable("Conversations");
                 });
 
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.PostEngagement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ActionType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("CommentText")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PostUrn")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderActionId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ReactionType")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "CreatedAt");
+
+                    b.ToTable("PostEngagements");
+                });
+
             modelBuilder.Entity("UnifiedMessaging.Api.Models.UnifiedAccount", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ClientId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
@@ -95,6 +163,9 @@ namespace UnifiedMessaging.Api.Data.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
 
+                    b.Property<string>("ProxyUrl")
+                        .HasColumnType("text");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -104,6 +175,8 @@ namespace UnifiedMessaging.Api.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ClientId");
 
                     b.HasIndex("Provider", "ExternalAccountId");
 
@@ -209,6 +282,146 @@ namespace UnifiedMessaging.Api.Data.Migrations
                     b.ToTable("Messages");
                 });
 
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.UnifiedNotification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ActorName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ActorUrn")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderNotificationId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RawJson")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Read")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Type")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "OccurredAt");
+
+                    b.HasIndex("AccountId", "ProviderNotificationId")
+                        .IsUnique();
+
+                    b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.UnifiedPost", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ArticleTitle")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ArticleUrl")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AuthorName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("AuthorUrn")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("CommentCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DocumentPageCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DocumentTitle")
+                        .HasColumnType("text");
+
+                    b.Property<string>("DocumentUrl")
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<List<string>>("Images")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<bool>("IsRepost")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderPostUrn")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("QuoteText")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RawJson")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ReactionCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RepostedPostUrn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ShareUrn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SocialDetailUrn")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SocialDetailUrnEncoded")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Url")
+                        .HasColumnType("text");
+
+                    b.PrimitiveCollection<List<string>>("Videos")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "ProviderPostUrn")
+                        .IsUnique();
+
+                    b.HasIndex("AccountId", "PublishedAt");
+
+                    b.ToTable("Posts");
+                });
+
             modelBuilder.Entity("UnifiedMessaging.Api.Models.WebhookDelivery", b =>
                 {
                     b.Property<Guid>("Id")
@@ -299,6 +512,17 @@ namespace UnifiedMessaging.Api.Data.Migrations
                     b.Navigation("Account");
                 });
 
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.PostEngagement", b =>
+                {
+                    b.HasOne("UnifiedMessaging.Api.Models.UnifiedAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
             modelBuilder.Entity("UnifiedMessaging.Api.Models.UnifiedAttachment", b =>
                 {
                     b.HasOne("UnifiedMessaging.Api.Models.UnifiedMessage", null)
@@ -312,6 +536,28 @@ namespace UnifiedMessaging.Api.Data.Migrations
                 {
                     b.HasOne("UnifiedMessaging.Api.Models.UnifiedAccount", "Account")
                         .WithMany("Messages")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.UnifiedNotification", b =>
+                {
+                    b.HasOne("UnifiedMessaging.Api.Models.UnifiedAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.UnifiedPost", b =>
+                {
+                    b.HasOne("UnifiedMessaging.Api.Models.UnifiedAccount", "Account")
+                        .WithMany()
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

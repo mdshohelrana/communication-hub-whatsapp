@@ -30,14 +30,19 @@ public static class AccountAuth
     }
 
     /// <summary>
-    /// Loads the account and checks the request password. Returns the account on
-    /// success, or an IResult (404 / 401) to short-circuit the endpoint.
+    /// Loads the account and checks the request's API key (tenant ownership) and
+    /// account password. Returns the account on success, or an IResult (401 / 404)
+    /// to short-circuit the endpoint. A wrong-tenant account reads back as 404 —
+    /// same as a nonexistent one — so a key never learns another client's account ids exist.
     /// </summary>
     public static async Task<(UnifiedAccount? Account, IResult? Error)> ResolveAsync(
         Guid id, HttpRequest request, AppDbContext db, CancellationToken ct)
     {
+        var (client, clientError) = await ClientAuth.ResolveAsync(request, db, ct);
+        if (clientError is not null) return (null, clientError);
+
         var account = await db.Accounts.FindAsync([id], ct);
-        if (account is null)
+        if (account is null || account.ClientId != client!.Id)
             return (null, Results.NotFound(new { error = "account not found" }));
 
         var password = ExtractPassword(request);

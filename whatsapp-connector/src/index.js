@@ -1,5 +1,7 @@
 "use strict";
 
+const fs = require("fs");
+const path = require("path");
 const express = require("express");
 const pino = require("pino");
 
@@ -33,6 +35,9 @@ app.get("/health", (_req, res) => res.json({ status: "ok", sessions: sessions.se
 
 // Debug: the last ~50 inbound events and what the connector did with each.
 app.get("/debug/events", (_req, res) => res.json(sessions.debug));
+
+// Debug: cached poll message ids per account (votes need the poll in this list).
+app.get("/accounts/:id/debug/polls", (req, res) => res.json(sessions.debugPolls(req.params.id)));
 
 // Debug: per-account session state (status, whether a live socket exists).
 app.get("/sessions", (_req, res) => {
@@ -117,6 +122,18 @@ app.post("/accounts/:id/react", async (req, res, next) => {
   }
 });
 
+// Send read receipts for a chat: { chatId }.
+app.post("/accounts/:id/read", async (req, res, next) => {
+  try {
+    const { chatId } = req.body ?? {};
+    if (!chatId) return res.status(400).json({ error: "chatId is required" });
+    res.json({ status: "read", ...(await sessions.markRead(req.params.id, chatId)) });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
 // List groups the account participates in.
 app.get("/accounts/:id/groups", async (req, res, next) => {
   try {
@@ -154,4 +171,29 @@ app.listen(config.port, () => {
     },
     "whatsapp-connector listening",
   );
+  reconnectAll();
 });
+
+// Resume every previously-paired account on boot — same idea as Chrome not
+// re-asking for a WhatsApp Web QR scan because it kept the pairing keys.
+// creds.json existing means Baileys already has what it needs to resume; this
+// just avoids making a human click "Connect" after every connector restart.
+async function reconnectAll() {
+  let entries;
+  try {
+    entries = fs.readdirSync(config.sessionsDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const accountId = entry.name;
+    if (!fs.existsSync(path.join(config.sessionsDir, accountId, "creds.json"))) continue;
+    try {
+      await sessions.start(accountId);
+      logger.info({ accountId }, "resumed WhatsApp session on boot");
+    } catch (err) {
+      logger.warn({ accountId, err: err.message }, "failed to resume WhatsApp session on boot");
+    }
+  }
+}

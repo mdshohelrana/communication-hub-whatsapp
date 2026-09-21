@@ -112,9 +112,60 @@ public static class WebhookIngestEndpoints
             return Results.Ok(new { id = message.Id });
         });
 
-        // ---- Connection status updates from the WhatsApp connector ----
-        group.MapPost("/internal/whatsapp/status", async (
-            ConnectorStatusUpdate update, AppDbContext db, AccountRealtimeNotifier notifier,
+        // ---- Notifications synced in by a provider connector (LinkedIn's poller) ----
+        group.MapPost("/webhooks/{provider}/notifications", async (
+            string provider, HttpRequest request, AppDbContext db, ILoggerFactory lf, CancellationToken ct) =>
+        {
+            var logger = lf.CreateLogger("WebhookIngest");
+            using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var payload = doc.RootElement;
+
+            if (!payload.TryGetProperty("accountId", out var accEl) ||
+                !Guid.TryParse(accEl.GetString(), out var accountId) ||
+                !payload.TryGetProperty("notification", out var n) ||
+                !n.TryGetProperty("providerNotificationId", out var idEl) ||
+                idEl.GetString() is not { } providerNotificationId)
+            {
+                return Results.Ok(new { ignored = true });
+            }
+
+            var exists = await db.Notifications.AnyAsync(
+                x => x.AccountId == accountId && x.ProviderNotificationId == providerNotificationId, ct);
+            if (exists) return Results.Ok(new { duplicate = true });
+
+            string? Str(string prop) =>
+                n.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+            var occurredAtMs = n.TryGetProperty("occurredAt", out var oa) && oa.TryGetInt64(out var ms) ? ms : (long?)null;
+
+            db.Notifications.Add(new UnifiedNotification
+            {
+                AccountId = accountId,
+                Provider = provider,
+                ProviderNotificationId = providerNotificationId,
+                Type = Str("type"),
+                Text = Str("text"),
+                ActorName = Str("actorName"),
+                ActorUrn = Str("actorUrn"),
+                OccurredAt = occurredAtMs is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(occurredAtMs.Value).UtcDateTime : DateTime.UtcNow,
+                RawJson = n.GetRawText(),
+            });
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException) // lost the race with a concurrent insert of the same notification
+            {
+                logger.LogDebug("Duplicate notification {Id} ignored", providerNotificationId);
+                return Results.Ok(new { duplicate = true });
+            }
+            return Results.Ok(new { stored = true });
+        });
+
+        // ---- Connection status updates from any provider connector ----
+        // (kept back-compatible: the WhatsApp connector still posts /internal/whatsapp/status)
+        group.MapPost("/internal/{provider}/status", async (
+            string provider, ConnectorStatusUpdate update, AppDbContext db, AccountRealtimeNotifier notifier,
             CustomerWebhookDispatcher dispatcher, CancellationToken ct) =>
         {
             if (!Guid.TryParse(update.AccountId, out var accountId)) return Results.BadRequest();
@@ -126,6 +177,7 @@ public static class WebhookIngestEndpoints
             {
                 "connected" => AccountStatus.Connected,
                 "waiting_for_scan" => AccountStatus.WaitingForScan,
+                "waiting_for_credentials" => AccountStatus.WaitingForCredentials,
                 "disconnected" => AccountStatus.Disconnected,
                 "logged_out" => AccountStatus.NeedsReauth,
                 _ => account.Status,

@@ -118,4 +118,5 @@
 /Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/obj/Debug/net10.0/UnifiedMessaging.Api.genruntimeconfig.cache
 /Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/obj/Debug/net10.0/ref/UnifiedMessaging.Api.dll
 /Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/bin/Debug/net10.0/UnifiedMessaging.Api.staticwebassets.runtime.json
-/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/obj/Debug/net10.0/compressed/0rcahy0axv-{0}-26p7sjvybg-26p7sjvybg.gz
+/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/obj/Debug/net10.0/UnifiedMessaging.Api.sourcelink.json
+/Users/macbook/suruj/Personal Projects/unified-messaging-api/backend/UnifiedMessaging.Api/obj/Debug/net10.0/compressed/0rcahy0axv-{0}-o2gx3105cf-o2gx3105cf.gz
