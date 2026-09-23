@@ -78,6 +78,38 @@ public record WebhookEvent(
         AccountId: a.Id,
         OccurredAt: DateTime.UtcNow,
         Data: new AccountPayload(a.Id, a.Provider, a.Status, a.DisplayName));
+
+    public static WebhookEvent Post(UnifiedPost p) => new(
+        Id: NewId(),
+        Type: "post.received",
+        Provider: p.Provider,
+        AccountId: p.AccountId,
+        OccurredAt: DateTime.UtcNow,
+        Data: new PostPayload(p.ProviderPostUrn, p.AuthorName, p.AuthorUrn, p.Text, p.Url, p.PublishedAt));
+
+    public static WebhookEvent PostComment(UnifiedComment c) => new(
+        Id: NewId(),
+        Type: "post.comment_added",
+        Provider: c.Provider,
+        AccountId: c.AccountId,
+        OccurredAt: DateTime.UtcNow,
+        Data: new PostCommentPayload(c.PostUrn, c.ProviderCommentId, c.Text, c.AuthorName, c.AuthorUrn, c.OccurredAt));
+
+    public static WebhookEvent PostReacted(PostReaction r) => new(
+        Id: NewId(),
+        Type: "post.reaction_added",
+        Provider: r.Provider,
+        AccountId: r.AccountId,
+        OccurredAt: DateTime.UtcNow,
+        Data: new PostReactionPayload(r.PostUrn, r.ReactorProfileUrn, r.ReactionTypeCode));
+
+    public static WebhookEvent Reposted(PostRepost r) => new(
+        Id: NewId(),
+        Type: "post.reposted",
+        Provider: r.Provider,
+        AccountId: r.AccountId,
+        OccurredAt: DateTime.UtcNow,
+        Data: new PostRepostPayload(r.PostUrn, r.ReposterProfileUrn, r.ReposterName, r.QuoteText));
 }
 
 public record MessagePayload(
@@ -106,3 +138,13 @@ public record GroupEventPayload(
     string GroupJid, string[] Participants, string? Actor, string? Subject, string? Description);
 
 public record PollVotePayload(string ChatId, string PollMessageId, string VoterId, string[] SelectedOptions);
+
+public record PostPayload(
+    string PostUrn, string? AuthorName, string? AuthorUrn, string? Text, string? Url, DateTime PublishedAt);
+
+public record PostCommentPayload(
+    string PostUrn, string CommentUrn, string? Text, string? AuthorName, string? AuthorUrn, DateTime OccurredAt);
+
+public record PostReactionPayload(string PostUrn, string ReactorProfileUrn, int ReactionTypeCode);
+
+public record PostRepostPayload(string PostUrn, string ReposterProfileUrn, string? ReposterName, string? QuoteText);

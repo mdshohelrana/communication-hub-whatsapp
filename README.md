@@ -179,7 +179,9 @@ Event types: `message.received`, `message.sent`, `message.reaction_added`,
 `message.reaction_removed`, `group.participants_added`, `group.participants_removed`,
 `group.participant_promoted`, `group.participant_demoted`, `group.subject_updated`,
 `group.description_updated`, `group.joined`, `group.updated`, `poll.vote`,
-`account.connected`, `account.needs_reauth`.
+`account.connected`, `account.needs_reauth`, `post.received`,
+`post.comment_added`, `post.reaction_added`, `post.reposted` (LinkedIn-only —
+see below).
 
 `message.*` payloads carry `replyTo { messageId, text, senderId }`, `mentions[]`,
 and `poll { name, options }` when present.
@@ -359,6 +361,30 @@ Both `/reactions` and `/comments` reach LinkedIn's newer persisted-query
 GraphQL gateway (`/voyager/api/graphql?variables=(...)&queryId=...`), not the
 older REST.li finder shape the rest of this connector uses — reverse-engineered
 live from real browser requests, since guessing at the shape reliably 400s.
+
+### Post webhooks (new posts, comments, reactions, reposts)
+
+LinkedIn has no push API for any of this — same limitation Unipile's own docs
+describe for "detecting accepted invitations" — so it's all polling,
+piggybacked on the same background poller that already checks for new
+messages/notifications every `POLL_INTERVAL_MS`. Scope: **the account's own
+posts only** (not the whole feed — polling comments/reactions on every post
+you've ever seen would be unbounded and a real ban-avoidance risk). Each poll
+tick:
+
+1. Refetches the account's own recent posts. A post never seen before →
+   stored + `post.received` webhook.
+2. For a post seen before, compares this tick's `reactionCount` /
+   `commentCount` / `repostCount` against last tick's — only when a count went
+   *up* does it bother fetching that specific list (who reacted / commented /
+   reposted), instead of re-fetching every list on every tick regardless.
+3. Each newly-seen reactor/commenter/reposter → stored + a
+   `post.reaction_added` / `post.comment_added` / `post.reposted` webhook.
+
+Store-then-notify, same as every other event in this system — the database
+row is committed before the webhook fires, so a failed delivery never loses
+the underlying data (it's already in Postgres, retryable via the normal
+`GET /api/webhooks/{subscriptionId}/deliveries` inspection).
 
 ---
 

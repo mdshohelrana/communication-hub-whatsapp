@@ -319,3 +319,66 @@ public class PostEngagement
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>
+/// A comment someone else left on one of the account's own posts, detected by
+/// the connector's poller — the inbound counterpart to <see cref="PostEngagement"/>
+/// (which logs actions *we* took). Store-then-webhook, same as UnifiedMessage.
+/// </summary>
+public class UnifiedComment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+
+    public string Provider { get; set; } = default!;
+    public string PostUrn { get; set; } = default!;
+
+    /// <summary>The provider's own comment id/URN, used for idempotency / dedupe.</summary>
+    public string ProviderCommentId { get; set; } = default!;
+
+    public string? Text { get; set; }
+    public string? AuthorName { get; set; }
+    public string? AuthorUrn { get; set; }
+
+    public DateTime OccurredAt { get; set; } = DateTime.UtcNow;
+    public string? RawJson { get; set; }
+}
+
+/// <summary>A reaction someone else left on one of the account's own posts, detected
+/// by the connector's poller.</summary>
+public class PostReaction
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+
+    public string Provider { get; set; } = default!;
+    public string PostUrn { get; set; } = default!;
+    public string ReactorProfileUrn { get; set; } = default!;
+
+    /// <summary>LinkedIn's raw numeric reaction-type code — see ConnectorReaction for the caveat.</summary>
+    public int ReactionTypeCode { get; set; }
+
+    public DateTime DetectedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>A repost of one of the account's own posts, detected by the connector's poller.</summary>
+public class PostRepost
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+
+    public string Provider { get; set; } = default!;
+    public string PostUrn { get; set; } = default!;
+    public string ReposterProfileUrn { get; set; } = default!;
+
+    public string? ReposterName { get; set; }
+    public string? QuoteText { get; set; }
+
+    public DateTime DetectedAt { get; set; } = DateTime.UtcNow;
+}

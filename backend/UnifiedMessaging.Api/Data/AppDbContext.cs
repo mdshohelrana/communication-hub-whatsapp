@@ -15,6 +15,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<UnifiedNotification> Notifications => Set<UnifiedNotification>();
     public DbSet<PostEngagement> PostEngagements => Set<PostEngagement>();
     public DbSet<UnifiedPost> Posts => Set<UnifiedPost>();
+    public DbSet<UnifiedComment> Comments => Set<UnifiedComment>();
+    public DbSet<PostReaction> PostReactions => Set<PostReaction>();
+    public DbSet<PostRepost> PostReposts => Set<PostRepost>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -104,6 +107,37 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.AccountId, x.ProviderPostUrn }).IsUnique();
             e.HasIndex(x => new { x.AccountId, x.PublishedAt });
+        });
+
+        b.Entity<UnifiedComment>(e =>
+        {
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // Dedupe incoming comments by (account, provider comment id) — same
+            // idempotency pattern as UnifiedMessage/UnifiedNotification.
+            e.HasIndex(x => new { x.AccountId, x.ProviderCommentId }).IsUnique();
+            e.HasIndex(x => new { x.AccountId, x.PostUrn });
+        });
+
+        b.Entity<PostReaction>(e =>
+        {
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // A person can only have one reaction on a given post at a time.
+            e.HasIndex(x => new { x.AccountId, x.PostUrn, x.ReactorProfileUrn }).IsUnique();
+        });
+
+        b.Entity<PostRepost>(e =>
+        {
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.AccountId, x.PostUrn, x.ReposterProfileUrn }).IsUnique();
         });
     }
 }

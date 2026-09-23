@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("UnifiedMessaging.Api")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+5326d548a2ee22c8da5e94fcb212a082c0511d20")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+2d83e9f682f2b6dba5f2d146577a5e77f56c8bb6")]
 [assembly: System.Reflection.AssemblyProductAttribute("UnifiedMessaging.Api")]
 [assembly: System.Reflection.AssemblyTitleAttribute("UnifiedMessaging.Api")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -145,10 +145,31 @@ while actually being a dead session until someone manually reconnects. One
 account failing to resume (expired cookie, revoked pairing) just logs a
 warning and moves on to the next.
 
+## Post webhooks: detecting new posts, comments, reactions, reposts
+
+`_pollPostsOnce` runs on the same tick as the message/notification poller
+above. Scope is deliberately narrow — **the account's own posts only**, not
+the whole feed, since polling engagement on every post ever seen would be
+unbounded request volume and a real ban-avoidance risk (LinkedIn has no push
+API for any of this, same limitation Unipile's own docs describe for
+"detecting accepted invitations" — it's all polling).
+
+Each tick: refetch recent own-posts → a never-seen post is forwarded as
+`post.received` immediately; for an already-known post, this tick's
+`reactionCount`/`commentCount`/`repostCount` (`numShares`) is diffed against
+last tick's — only a count that went *up* triggers fetching that specific
+list (`getReactions`/`getComments`/`getReposts`), so a popular post isn't
+re-fetching all three full lists every ~90s for nothing. New entries in that
+list forward as `post.reaction_added`/`post.comment_added`/`post.reposted`.
+Dedup is in-memory (`session.seen`, best-effort, resets on restart) backed by
+a real unique-index check on the .NET side, so a duplicate forward from a
+restart is a silent no-op, never a double webhook.
+
 ## Not implemented
 
-Video-post extraction and repost detection are coded but **unverified** — no
-real video post or (for reposts specifically found via `/feed`) example has
+Video-post extraction and repost detection **on inbound feed posts**
+(`isRepost`/`resharedUpdate`) are coded but **unverified** — no real video
+post or (for reposts specifically found via `/feed`) example has
 come through live testing yet; both fail soft (empty array / `isRepost:
 false`) rather than crash if the shape's off. Reactor/commenter **display
 names** for `/reactions` (comments already resolve names fine — reactions

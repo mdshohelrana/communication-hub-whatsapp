@@ -4,7 +4,15 @@ const fs = require("fs");
 const path = require("path");
 
 const config = require("./config");
-const { reportStatus, forwardMessage, forwardNotification } = require("./backend");
+const {
+  reportStatus,
+  forwardMessage,
+  forwardNotification,
+  forwardPost,
+  forwardPostComment,
+  forwardPostReaction,
+  forwardRepost,
+} = require("./backend");
 const { Identity } = require("./identity");
 const { Scheduler } = require("./scheduler");
 const { parseJar } = require("./cookies");
@@ -548,6 +556,103 @@ class SessionManager {
     } catch (err) {
       this._debug({ accountId, notificationsPollError: err.message });
     }
+
+    // New posts + new engagement on the account's own posts — isolated the
+    // same way, and each per-post reactions/comments/reposts fetch is its own
+    // try/catch too, so one bad post never blocks checking the rest.
+    try {
+      await this._pollPostsOnce(accountId, log);
+    } catch (err) {
+      this._debug({ accountId, postsPollError: err.message });
+    }
+  }
+
+  /**
+   * Detects new posts (own posts only — see LINKEDIN_PLAN.md) and new
+   * engagement on already-seen posts. A post's reactionCount/commentCount/
+   * repostCount from this same fetch is the trigger signal: only fetch the
+   * actual reactor/commenter/reposter list when a count has gone up since
+   * last tick, instead of re-fetching every list on every tick regardless —
+   * the same restraint Unipile's own docs describe for LinkedIn polling.
+   */
+  async _pollPostsOnce(accountId, log) {
+    const session = this.sessions.get(accountId);
+    if (!session || !session.memberUrn) return;
+
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getProfilePosts(session.memberUrn, { count: 10 }), session);
+    const posts = extractPosts(data);
+    this._debug({ accountId, postsPolled: posts.length });
+
+    for (const post of posts) {
+      const postKey = `post:${post.providerPostUrn}`;
+      const isNewPost = !session.seen.has(postKey);
+      if (isNewPost) {
+        session.seen.add(postKey);
+        if (session.seen.size > 2000) session.seen.delete(session.seen.values().next().value);
+        this._debug({ accountId, forwardedNewPost: post.providerPostUrn });
+        forwardPost(accountId, post, log);
+      }
+
+      const prev = session.postEngagementCounts.get(post.providerPostUrn) ?? {};
+      session.postEngagementCounts.set(post.providerPostUrn, {
+        reactionCount: post.reactionCount,
+        commentCount: post.commentCount,
+        repostCount: post.repostCount,
+      });
+
+      // A post we just discovered this tick has no "previous count" to diff
+      // against — skip the who-engaged fetches for it until the next tick.
+      if (isNewPost) continue;
+
+      if (post.shareUrn && (post.reactionCount ?? 0) > (prev.reactionCount ?? 0)) {
+        try {
+          await session.sched.schedule("read", { outbound: false });
+          const rData = await session.voyager.getReactions(post.shareUrn, { count: 20 });
+          for (const r of extractReactions(rData)) {
+            const key = `reaction:${post.providerPostUrn}:${r.profileUrn}`;
+            if (session.seen.has(key)) continue;
+            session.seen.add(key);
+            this._debug({ accountId, forwardedNewReaction: r.profileUrn, postUrn: post.providerPostUrn });
+            forwardPostReaction(accountId, post.providerPostUrn, r, log);
+          }
+        } catch (err) {
+          this._debug({ accountId, postReactionsPollError: err.message, postUrn: post.providerPostUrn });
+        }
+      }
+
+      if (post.socialDetailUrn && (post.commentCount ?? 0) > (prev.commentCount ?? 0)) {
+        try {
+          await session.sched.schedule("read", { outbound: false });
+          const cData = await session.voyager.getComments(post.socialDetailUrn, { count: 20 });
+          for (const c of extractComments(cData)) {
+            const key = `comment:${c.commentUrn}`;
+            if (session.seen.has(key)) continue;
+            session.seen.add(key);
+            this._debug({ accountId, forwardedNewComment: c.authorName, postUrn: post.providerPostUrn });
+            forwardPostComment(accountId, post.providerPostUrn, c, log);
+          }
+        } catch (err) {
+          this._debug({ accountId, postCommentsPollError: err.message, postUrn: post.providerPostUrn });
+        }
+      }
+
+      if (post.shareUrn && (post.repostCount ?? 0) > (prev.repostCount ?? 0)) {
+        try {
+          await session.sched.schedule("read", { outbound: false });
+          const rpData = await session.voyager.getReposts(post.shareUrn);
+          for (const rp of extractReposts(rpData)) {
+            const key = `repost:${post.providerPostUrn}:${rp.reposterUrn}`;
+            if (session.seen.has(key)) continue;
+            session.seen.add(key);
+            this._debug({ accountId, forwardedNewRepost: rp.reposterName, postUrn: post.providerPostUrn });
+            forwardRepost(accountId, post.providerPostUrn, rp, log);
+          }
+        } catch (err) {
+          this._debug({ accountId, repostsPollError: err.message, postUrn: post.providerPostUrn });
+        }
+      }
+    }
   }
 
   _forwardNotification(accountId, n, log) {
@@ -713,6 +818,10 @@ class Session {
     this.memberUrn = null;
     this.seen = new Set();
     this.lastActivity = new Map(); // threadId -> lastActivityAt
+    // postUrn -> { reactionCount, commentCount, repostCount } last seen — lets
+    // the post-engagement poller skip fetching a post's reactions/comments/
+    // reposts list on ticks where nothing has actually changed.
+    this.postEngagementCounts = new Map();
     this.pollTimer = null;
     this.realtime = null;
     this.realtimeTimer = null;
@@ -1012,7 +1121,9 @@ const REACTION_EMOJI = {
 function _reactionAndCommentCounts(update, byUrn) {
   const socialDetail = byUrn.get(update["*socialDetail"]);
   const counts = byUrn.get(socialDetail?.["*totalSocialActivityCounts"]);
-  if (!counts) return { reactionCount: null, commentCount: null, reactionBreakdown: null, reactionEmojis: null };
+  if (!counts) {
+    return { reactionCount: null, commentCount: null, repostCount: null, reactionBreakdown: null, reactionEmojis: null };
+  }
   const reactionBreakdown = {};
   const reactionEmojis = {};
   for (const r of counts.reactionTypeCounts ?? []) {
@@ -1023,6 +1134,10 @@ function _reactionAndCommentCounts(update, byUrn) {
   return {
     reactionCount: counts.numLikes ?? null,
     commentCount: counts.numComments ?? null,
+    // numShares == how many times this post has been reposted — the trigger
+    // signal the post-engagement poller uses to decide whether it's worth
+    // fetching the reposts list at all.
+    repostCount: counts.numShares ?? null,
     reactionBreakdown: hasAny ? reactionBreakdown : null,
     reactionEmojis: hasAny ? reactionEmojis : null,
   };
@@ -1052,7 +1167,8 @@ function _extractOneUpdate(update, byUrn) {
 
   const text = update.commentary?.text?.text ?? null;
   const reshared = update.resharedUpdate ? _extractOneUpdate(update.resharedUpdate, byUrn) : null;
-  const { reactionCount, commentCount, reactionBreakdown, reactionEmojis } = _reactionAndCommentCounts(update, byUrn);
+  const { reactionCount, commentCount, repostCount, reactionBreakdown, reactionEmojis } =
+    _reactionAndCommentCounts(update, byUrn);
 
   return {
     providerPostUrn,
@@ -1077,6 +1193,7 @@ function _extractOneUpdate(update, byUrn) {
     videos: _extractVideos(update),
     reactionCount,
     commentCount,
+    repostCount,
     reactionBreakdown,
     reactionEmojis,
     article: _extractArticle(update),

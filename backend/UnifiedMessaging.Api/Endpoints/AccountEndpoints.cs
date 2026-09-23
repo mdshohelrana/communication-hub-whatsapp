@@ -683,30 +683,7 @@ public static class AccountEndpoints
             // schema/extraction change (or a count that's simply gone up since last
             // fetch) actually reaches rows the account already had before that change.
             var post = existing ?? new UnifiedPost { AccountId = accountId, Provider = provider, ProviderPostUrn = p.ProviderPostUrn };
-
-            post.AuthorName = p.AuthorName;
-            post.AuthorUrn = p.AuthorUrn;
-            post.Text = p.Text;
-            post.Url = p.Url;
-            post.PublishedAt = p.PublishedAt is > 0
-                ? DateTimeOffset.FromUnixTimeMilliseconds(p.PublishedAt.Value).UtcDateTime
-                : post.PublishedAt;
-            post.Images = p.Images ?? [];
-            post.Videos = p.Videos ?? [];
-            post.ReactionCount = p.ReactionCount;
-            post.CommentCount = p.CommentCount;
-            post.SocialDetailUrn = p.SocialDetailUrn;
-            post.SocialDetailUrnEncoded = p.SocialDetailUrnEncoded;
-            post.ShareUrn = p.ShareUrn;
-            post.IsRepost = p.IsRepost;
-            post.QuoteText = p.QuoteText;
-            post.RepostedPostUrn = p.RepostedPost?.ProviderPostUrn;
-            post.ArticleTitle = p.Article?.Title;
-            post.ArticleUrl = p.Article?.Url;
-            post.DocumentTitle = p.Document?.Title;
-            post.DocumentUrl = p.Document?.Url;
-            post.DocumentPageCount = p.Document?.PageCount;
-            post.RawJson = JsonSerializer.Serialize(p);
+            ApplyPostFields(post, p);
 
             if (existing is null) db.Posts.Add(post);
             result.Add(post);
@@ -721,6 +698,36 @@ public static class AccountEndpoints
             // the row exists either way; nothing further to reconcile here.
         }
         return result;
+    }
+
+    /// <summary>Every field a ConnectorPost carries, onto a UnifiedPost row — the one
+    /// place both the on-demand fetch (StorePostsAsync) and the poller's ingest
+    /// endpoint (WebhookIngestEndpoints) map fields, so neither drifts from the other.</summary>
+    public static void ApplyPostFields(UnifiedPost post, ConnectorPost p)
+    {
+        post.AuthorName = p.AuthorName;
+        post.AuthorUrn = p.AuthorUrn;
+        post.Text = p.Text;
+        post.Url = p.Url;
+        post.PublishedAt = p.PublishedAt is > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(p.PublishedAt.Value).UtcDateTime
+            : post.PublishedAt;
+        post.Images = p.Images ?? [];
+        post.Videos = p.Videos ?? [];
+        post.ReactionCount = p.ReactionCount;
+        post.CommentCount = p.CommentCount;
+        post.SocialDetailUrn = p.SocialDetailUrn;
+        post.SocialDetailUrnEncoded = p.SocialDetailUrnEncoded;
+        post.ShareUrn = p.ShareUrn;
+        post.IsRepost = p.IsRepost;
+        post.QuoteText = p.QuoteText;
+        post.RepostedPostUrn = p.RepostedPost?.ProviderPostUrn;
+        post.ArticleTitle = p.Article?.Title;
+        post.ArticleUrl = p.Article?.Url;
+        post.DocumentTitle = p.Document?.Title;
+        post.DocumentUrl = p.Document?.Url;
+        post.DocumentPageCount = p.Document?.PageCount;
+        post.RawJson = JsonSerializer.Serialize(p);
     }
 
     private static async Task<IResult> PersistOutboundAsync(

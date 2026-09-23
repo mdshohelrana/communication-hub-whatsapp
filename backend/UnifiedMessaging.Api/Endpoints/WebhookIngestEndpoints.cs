@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using UnifiedMessaging.Api.Adapters;
+using UnifiedMessaging.Api.Adapters.LinkedIn;
 using UnifiedMessaging.Api.Adapters.WhatsApp;
 using UnifiedMessaging.Api.Contracts;
 using UnifiedMessaging.Api.Data;
@@ -16,6 +17,10 @@ namespace UnifiedMessaging.Api.Endpoints;
 /// </summary>
 public static class WebhookIngestEndpoints
 {
+    // camelCase connector JSON -> PascalCase ConnectorPost record; HttpClient's
+    // ReadFromJsonAsync defaults to this automatically, plain JsonSerializer doesn't.
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     public static void MapConnectorEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api").WithTags("Connector");
@@ -160,6 +165,204 @@ public static class WebhookIngestEndpoints
                 return Results.Ok(new { duplicate = true });
             }
             return Results.Ok(new { stored = true });
+        });
+
+        // ---- A new post detected by a provider connector's poller ----
+        group.MapPost("/webhooks/{provider}/posts", async (
+            string provider, HttpRequest request, AppDbContext db, CustomerWebhookDispatcher dispatcher,
+            ILoggerFactory lf, CancellationToken ct) =>
+        {
+            var logger = lf.CreateLogger("WebhookIngest");
+            using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var payload = doc.RootElement;
+
+            if (!payload.TryGetProperty("accountId", out var accEl) ||
+                !Guid.TryParse(accEl.GetString(), out var accountId) ||
+                !payload.TryGetProperty("post", out var p) ||
+                !p.TryGetProperty("providerPostUrn", out var urnEl) ||
+                urnEl.GetString() is not { } providerPostUrn)
+            {
+                return Results.Ok(new { ignored = true });
+            }
+
+            var exists = await db.Posts.AnyAsync(x => x.AccountId == accountId && x.ProviderPostUrn == providerPostUrn, ct);
+            if (exists) return Results.Ok(new { duplicate = true });
+
+            // Deserialize into the same ConnectorPost the on-demand /feed and /posts
+            // endpoints already use, and share their exact field mapping (images,
+            // videos, document, article, reaction/comment counts, repost info) —
+            // a post detected by the poller gets identical fidelity to one fetched
+            // on demand, instead of a hand-picked subset of fields.
+            var connectorPost = JsonSerializer.Deserialize<ConnectorPost>(p.GetRawText(), JsonOptions);
+            if (connectorPost is null) return Results.Ok(new { ignored = true });
+
+            var post = new UnifiedPost { AccountId = accountId, Provider = provider, ProviderPostUrn = providerPostUrn };
+            AccountEndpoints.ApplyPostFields(post, connectorPost);
+            db.Posts.Add(post);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                logger.LogDebug("Duplicate post {Urn} ignored", providerPostUrn);
+                return Results.Ok(new { duplicate = true });
+            }
+
+            await dispatcher.DispatchAsync(WebhookEvent.Post(post), post.Id, ct);
+            return Results.Ok(new { id = post.Id });
+        });
+
+        // ---- A new comment on one of the account's own posts, detected by the poller ----
+        group.MapPost("/webhooks/{provider}/posts/comments", async (
+            string provider, HttpRequest request, AppDbContext db, CustomerWebhookDispatcher dispatcher,
+            ILoggerFactory lf, CancellationToken ct) =>
+        {
+            var logger = lf.CreateLogger("WebhookIngest");
+            using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var payload = doc.RootElement;
+
+            if (!payload.TryGetProperty("accountId", out var accEl) ||
+                !Guid.TryParse(accEl.GetString(), out var accountId) ||
+                !payload.TryGetProperty("postUrn", out var postUrnEl) ||
+                postUrnEl.GetString() is not { } postUrn ||
+                !payload.TryGetProperty("comment", out var c) ||
+                !c.TryGetProperty("commentUrn", out var idEl) ||
+                idEl.GetString() is not { } providerCommentId)
+            {
+                return Results.Ok(new { ignored = true });
+            }
+
+            var exists = await db.Comments.AnyAsync(x => x.AccountId == accountId && x.ProviderCommentId == providerCommentId, ct);
+            if (exists) return Results.Ok(new { duplicate = true });
+
+            string? Str(string prop) =>
+                c.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var createdAtMs = c.TryGetProperty("createdAt", out var ca) && ca.TryGetInt64(out var ms) ? ms : (long?)null;
+
+            var comment = new UnifiedComment
+            {
+                AccountId = accountId,
+                Provider = provider,
+                PostUrn = postUrn,
+                ProviderCommentId = providerCommentId,
+                Text = Str("text"),
+                AuthorName = Str("authorName"),
+                AuthorUrn = Str("authorUrn"),
+                OccurredAt = createdAtMs is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(createdAtMs.Value).UtcDateTime : DateTime.UtcNow,
+                RawJson = c.GetRawText(),
+            };
+            db.Comments.Add(comment);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                logger.LogDebug("Duplicate comment {Id} ignored", providerCommentId);
+                return Results.Ok(new { duplicate = true });
+            }
+
+            await dispatcher.DispatchAsync(WebhookEvent.PostComment(comment), comment.Id, ct);
+            return Results.Ok(new { id = comment.Id });
+        });
+
+        // ---- A new reaction on one of the account's own posts, detected by the poller ----
+        group.MapPost("/webhooks/{provider}/posts/reactions", async (
+            string provider, HttpRequest request, AppDbContext db, CustomerWebhookDispatcher dispatcher,
+            ILoggerFactory lf, CancellationToken ct) =>
+        {
+            var logger = lf.CreateLogger("WebhookIngest");
+            using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var payload = doc.RootElement;
+
+            if (!payload.TryGetProperty("accountId", out var accEl) ||
+                !Guid.TryParse(accEl.GetString(), out var accountId) ||
+                !payload.TryGetProperty("postUrn", out var postUrnEl) ||
+                postUrnEl.GetString() is not { } postUrn ||
+                !payload.TryGetProperty("reaction", out var r) ||
+                !r.TryGetProperty("profileUrn", out var profEl) ||
+                profEl.GetString() is not { } reactorProfileUrn)
+            {
+                return Results.Ok(new { ignored = true });
+            }
+
+            var exists = await db.PostReactions.AnyAsync(
+                x => x.AccountId == accountId && x.PostUrn == postUrn && x.ReactorProfileUrn == reactorProfileUrn, ct);
+            if (exists) return Results.Ok(new { duplicate = true });
+
+            var reaction = new PostReaction
+            {
+                AccountId = accountId,
+                Provider = provider,
+                PostUrn = postUrn,
+                ReactorProfileUrn = reactorProfileUrn,
+                ReactionTypeCode = r.TryGetProperty("reactionTypeCode", out var tc) && tc.TryGetInt32(out var code) ? code : 0,
+            };
+            db.PostReactions.Add(reaction);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                logger.LogDebug("Duplicate reaction from {Profile} ignored", reactorProfileUrn);
+                return Results.Ok(new { duplicate = true });
+            }
+
+            await dispatcher.DispatchAsync(WebhookEvent.PostReacted(reaction), reaction.Id, ct);
+            return Results.Ok(new { id = reaction.Id });
+        });
+
+        // ---- A new repost of one of the account's own posts, detected by the poller ----
+        group.MapPost("/webhooks/{provider}/posts/reposts", async (
+            string provider, HttpRequest request, AppDbContext db, CustomerWebhookDispatcher dispatcher,
+            ILoggerFactory lf, CancellationToken ct) =>
+        {
+            var logger = lf.CreateLogger("WebhookIngest");
+            using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var payload = doc.RootElement;
+
+            if (!payload.TryGetProperty("accountId", out var accEl) ||
+                !Guid.TryParse(accEl.GetString(), out var accountId) ||
+                !payload.TryGetProperty("postUrn", out var postUrnEl) ||
+                postUrnEl.GetString() is not { } postUrn ||
+                !payload.TryGetProperty("repost", out var rp) ||
+                !rp.TryGetProperty("reposterUrn", out var profEl) ||
+                profEl.GetString() is not { } reposterProfileUrn)
+            {
+                return Results.Ok(new { ignored = true });
+            }
+
+            var exists = await db.PostReposts.AnyAsync(
+                x => x.AccountId == accountId && x.PostUrn == postUrn && x.ReposterProfileUrn == reposterProfileUrn, ct);
+            if (exists) return Results.Ok(new { duplicate = true });
+
+            string? Str(string prop) =>
+                rp.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+            var repost = new PostRepost
+            {
+                AccountId = accountId,
+                Provider = provider,
+                PostUrn = postUrn,
+                ReposterProfileUrn = reposterProfileUrn,
+                ReposterName = Str("reposterName"),
+                QuoteText = Str("quoteText"),
+            };
+            db.PostReposts.Add(repost);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                logger.LogDebug("Duplicate repost from {Profile} ignored", reposterProfileUrn);
+                return Results.Ok(new { duplicate = true });
+            }
+
+            await dispatcher.DispatchAsync(WebhookEvent.Reposted(repost), repost.Id, ct);
+            return Results.Ok(new { id = repost.Id });
         });
 
         // ---- Connection status updates from any provider connector ----

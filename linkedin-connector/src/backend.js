@@ -38,4 +38,29 @@ const forwardMessage = (accountId, raw, logger) =>
 const forwardNotification = (accountId, notification, logger) =>
   postToBackend("/api/webhooks/linkedin/notifications", { accountId, notification }, logger);
 
-module.exports = { postToBackend, reportStatus, forwardMessage, forwardNotification };
+// `post` shape: the same normalized object extractPosts produces.
+const forwardPost = (accountId, post, logger) =>
+  postToBackend("/api/webhooks/linkedin/posts", { accountId, post }, logger);
+
+// `comment` shape: one entry from extractComments.
+const forwardPostComment = (accountId, postUrn, comment, logger) =>
+  postToBackend("/api/webhooks/linkedin/posts/comments", { accountId, postUrn, comment }, logger);
+
+// `reaction` shape: one entry from extractReactions.
+const forwardPostReaction = (accountId, postUrn, reaction, logger) =>
+  postToBackend("/api/webhooks/linkedin/posts/reactions", { accountId, postUrn, reaction }, logger);
+
+// `repost` shape: one entry from extractReposts.
+const forwardRepost = (accountId, postUrn, repost, logger) =>
+  postToBackend("/api/webhooks/linkedin/posts/reposts", { accountId, postUrn, repost }, logger);
+
+module.exports = {
+  postToBackend,
+  reportStatus,
+  forwardMessage,
+  forwardNotification,
+  forwardPost,
+  forwardPostComment,
+  forwardPostReaction,
+  forwardRepost,
+};
