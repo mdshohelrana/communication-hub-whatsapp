@@ -91,6 +91,14 @@ One headless browser is held open per pending checkpoint; closed on success, on
 | `GET`  | `/accounts/:id/posts/:postUrn/reactions` | who reacted — `:postUrn` **must be a post's `shareUrn`**, not its `providerPostUrn` (the activity urn silently returns empty instead of erroring) |
 | `GET`  | `/accounts/:id/posts/:postUrn/reposts` | who reposted (name + profile urn; no timestamp exists in LinkedIn's response) |
 | `GET`  | `/accounts/:id/comments?socialDetailUrn=...` | comments on a post — full text, author, real timestamp. Use a post's `socialDetailUrn` (or pre-encoded `socialDetailUrnEncoded`) field, not `providerPostUrn` |
+| `GET`  | `/accounts/:id/newsletters?start=0` | newsletters this account is subscribed to, 10 per page (LinkedIn's fixed size) — `seriesUrn`, `slug`, `shareableLink` only; the call below has the rest |
+| `GET`  | `/accounts/:id/newsletters/:slug` | a LinkedIn Newsletter's metadata (title, description, logo, subscriber count, whether this account is subscribed) — `:slug` is the last path segment of `linkedin.com/newsletters/<slug>` |
+| `GET`  | `/accounts/:id/newsletters/:seriesUrn/issues` | that newsletter's issues (articles), newest first — `:seriesUrn` is the `seriesUrn` field from the call above |
+| `GET`  | `/accounts/:id/groups?count=10&start=0` | groups this account is a member/manager/owner of — `{ total, groups }` |
+| `GET`  | `/accounts/:id/groups/:groupId` | a group's details (description, rules, member count, your membership status) — `:groupId` is the number in `linkedin.com/groups/<id>/` |
+| `GET`  | `/accounts/:id/groups/:groupId/posts?count=10&start=0` | a group's posts, same normalization as `/feed` |
+| `GET`  | `/accounts/:id/events?count=10&start=0` | this account's events (the sidebar "Events" page) — `eventId`/`eventUrn` only; use the call below for details |
+| `GET`  | `/accounts/:id/events/:eventId` | an event's details (time, venue, organizer, attendee summary, your RSVP status) — `:eventId` is the number in `linkedin.com/events/<id>/` |
 | `GET`  | `/health` `/sessions` `/debug/events` | diagnostics (`/sessions` shows scheduler headroom) |
 
 All non-`/health` routes require `X-Connector-Secret`.
@@ -116,6 +124,16 @@ reverse-engineered from real captured browser requests (DevTools → Network →
 Headers → Request URL) rather than guessed — the query params, the exact
 percent-encoding of nested urns, and the persisted-query hash are all
 brittle/undocumented and will 400 on the smallest mismatch.
+
+The two newsletter endpoints use the same gateway and were reverse-engineered
+the same way. A newsletter issue is a differently-shaped `Update` than a
+regular feed post — no `commentary`/`actor`, title/author/link live under
+`content.articleComponent` instead — so it gets its own extractor
+(`extractNewsletterIssues`) rather than reusing `extractPosts`. Subscribing/
+unsubscribing is **not implemented**: the captured traffic only covered
+viewing a newsletter (which does surface `subscribed`/`subscriberCount`), not
+the write action, so the endpoint/body for that would need its own capture
+rather than a guess.
 
 ## Session files (`sessions/<id>/`)
 

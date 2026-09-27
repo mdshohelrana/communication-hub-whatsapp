@@ -18,6 +18,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<UnifiedComment> Comments => Set<UnifiedComment>();
     public DbSet<PostReaction> PostReactions => Set<PostReaction>();
     public DbSet<PostRepost> PostReposts => Set<PostRepost>();
+    public DbSet<FollowedItem> FollowedItems => Set<FollowedItem>();
+    public DbSet<FollowScope> FollowScopes => Set<FollowScope>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -107,6 +109,26 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.AccountId, x.ProviderPostUrn }).IsUnique();
             e.HasIndex(x => new { x.AccountId, x.PublishedAt });
+            e.HasIndex(x => new { x.AccountId, x.GroupUrn });
+        });
+
+        b.Entity<FollowedItem>(e =>
+        {
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.AccountId, x.Kind, x.ProviderItemId }).IsUnique();
+            e.HasIndex(x => new { x.AccountId, x.Kind, x.ParentId });
+        });
+
+        b.Entity<FollowScope>(e =>
+        {
+            e.HasOne(x => x.Account)
+                .WithMany()
+                .HasForeignKey(x => x.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.AccountId, x.Scope }).IsUnique();
         });
 
         b.Entity<UnifiedComment>(e =>

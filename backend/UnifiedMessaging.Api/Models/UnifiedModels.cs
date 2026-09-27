@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
 
 namespace UnifiedMessaging.Api.Models;
 
@@ -286,6 +287,9 @@ public class UnifiedPost
     public string? DocumentUrl { get; set; }
     public int? DocumentPageCount { get; set; }
 
+    /// <summary>Set when this is a post in a LinkedIn group ("urn:li:fsd_group:...").</summary>
+    public string? GroupUrn { get; set; }
+
     /// <summary>Untouched provider payload (includes the full reposted post, reaction
     /// breakdown, article image, etc. not otherwise flattened above).</summary>
     public string? RawJson { get; set; }
@@ -381,4 +385,64 @@ public class PostRepost
     public string? QuoteText { get; set; }
 
     public DateTime DetectedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// Something the account follows, or something one of those published, detected
+/// by the connector's follow poller: a newsletter subscription, a newsletter
+/// issue, a group joined, or an event. (Group posts are <see cref="UnifiedPost"/>
+/// rows with a GroupUrn instead, so they keep the full post fields.)
+/// </summary>
+public class FollowedItem
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+
+    public string Provider { get; set; } = default!;
+
+    /// <summary>"newsletter", "newsletter_issue", "group" or "event".</summary>
+    public string Kind { get; set; } = default!;
+
+    /// <summary>The provider's own id/URN for the item, used for dedupe.</summary>
+    public string ProviderItemId { get; set; } = default!;
+
+    /// <summary>For a newsletter_issue, the newsletter's seriesUrn.</summary>
+    public string? ParentId { get; set; }
+
+    public string? Title { get; set; }
+    public string? Url { get; set; }
+
+    /// <summary>The connector's normalized item (event times, venue, member count, ...).</summary>
+    public string? RawJson { get; set; }
+
+    public DateTime DetectedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// Marks that a follow-poller list ("newsletter", "event", "newsletter_issue:&lt;seriesUrn&gt;",
+/// "group_posts:&lt;groupUrn&gt;", ...) has been received once for an account. The first
+/// list is what already existed when polling began — stored, but no webhooks — and
+/// every later new item is news. Tracked separately from the items themselves so a
+/// list that starts empty (no events yet) still notifies on its first real item.
+/// </summary>
+public class FollowScope
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid AccountId { get; set; }
+    [JsonIgnore] public UnifiedAccount? Account { get; set; }
+    public string Scope { get; set; } = default!;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>When the scope's first list arrived, or null if this is that first list
+    /// (a marker row is then added to the context, saved with the caller's SaveChanges).</summary>
+    public static async Task<DateTime?> WatchedSinceAsync(
+        Data.AppDbContext db, Guid accountId, string scope, CancellationToken ct)
+    {
+        var existing = await db.FollowScopes.FirstOrDefaultAsync(x => x.AccountId == accountId && x.Scope == scope, ct);
+        if (existing is not null) return existing.CreatedAt;
+        db.FollowScopes.Add(new FollowScope { AccountId = accountId, Scope = scope });
+        return null;
+    }
 }

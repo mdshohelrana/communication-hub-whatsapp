@@ -255,6 +255,110 @@ app.get("/accounts/:id/profiles/:profileUrn/posts", async (req, res, next) => {
   }
 });
 
+// Newsletters the account is subscribed to, 10 per page (LinkedIn's fixed page
+// size) from ?start= (read-only, on demand). Only seriesUrn/slug/link — use
+// /newsletters/:slug for the rest.
+app.get("/accounts/:id/newsletters", async (req, res, next) => {
+  try {
+    res.json(await sessions.getMyNewsletters(req.params.id, { start: Number(req.query.start) || 0 }));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// A newsletter's metadata by its public slug (read-only, on demand). :slug is
+// the last path segment of linkedin.com/newsletters/<slug>, URL-encoded by the caller.
+app.get("/accounts/:id/newsletters/:slug", async (req, res, next) => {
+  try {
+    res.json(await sessions.getNewsletter(req.params.id, req.params.slug));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// A newsletter's issues, newest first (read-only, on demand). :seriesUrn comes
+// from the seriesUrn field above and is URL-encoded by the caller.
+app.get("/accounts/:id/newsletters/:seriesUrn/issues", async (req, res, next) => {
+  try {
+    res.json(
+      await sessions.getNewsletterIssues(req.params.id, req.params.seriesUrn, {
+        count: Number(req.query.count) || 6,
+        start: Number(req.query.start) || 0,
+      }),
+    );
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// Groups the account belongs to: { total, groups } (read-only, on demand).
+app.get("/accounts/:id/groups", async (req, res, next) => {
+  try {
+    res.json(
+      await sessions.getMyGroups(req.params.id, {
+        count: Number(req.query.count) || 10,
+        start: Number(req.query.start) || 0,
+      }),
+    );
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// A group's details by numeric id — the number in linkedin.com/groups/<id>/.
+app.get("/accounts/:id/groups/:groupId", async (req, res, next) => {
+  try {
+    res.json(await sessions.getGroup(req.params.id, req.params.groupId));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// A group's posts, same shape as /feed.
+app.get("/accounts/:id/groups/:groupId/posts", async (req, res, next) => {
+  try {
+    res.json(
+      await sessions.getGroupPosts(req.params.id, req.params.groupId, {
+        count: Number(req.query.count) || 10,
+        start: Number(req.query.start) || 0,
+      }),
+    );
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// The account's events (ids only — /events/:eventId has the details).
+app.get("/accounts/:id/events", async (req, res, next) => {
+  try {
+    res.json(
+      await sessions.getMyEvents(req.params.id, {
+        count: Number(req.query.count) || 10,
+        start: Number(req.query.start) || 0,
+      }),
+    );
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
+// An event's details by numeric id — the number in linkedin.com/events/<id>/.
+app.get("/accounts/:id/events/:eventId", async (req, res, next) => {
+  try {
+    res.json(await sessions.getEvent(req.params.id, req.params.eventId));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+});
+
 // Force logout (wipes stored cookie + identity).
 app.post("/accounts/:id/logout", async (req, res, next) => {
   try {

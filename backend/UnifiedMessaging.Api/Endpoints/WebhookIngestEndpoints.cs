@@ -21,6 +21,9 @@ public static class WebhookIngestEndpoints
     // ReadFromJsonAsync defaults to this automatically, plain JsonSerializer doesn't.
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    private static string? Str(JsonElement el, string prop) =>
+        el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
     public static void MapConnectorEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api").WithTags("Connector");
@@ -211,6 +214,97 @@ public static class WebhookIngestEndpoints
 
             await dispatcher.DispatchAsync(WebhookEvent.Post(post), post.Id, ct);
             return Results.Ok(new { id = post.Id });
+        });
+
+        // ---- One full list from a connector's follow poller: the account's newsletters,
+        // groups or events, or one newsletter's latest issues. Stores what's new; see
+        // FollowScope for why the first list of a scope is stored without webhooks. ----
+        group.MapPost("/webhooks/{provider}/items", async (
+            string provider, HttpRequest request, AppDbContext db, CustomerWebhookDispatcher dispatcher,
+            CancellationToken ct) =>
+        {
+            using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var payload = doc.RootElement;
+
+            if (!payload.TryGetProperty("accountId", out var accEl) ||
+                !Guid.TryParse(accEl.GetString(), out var accountId) ||
+                Str(payload, "kind") is not { } kind ||
+                kind is not ("newsletter" or "newsletter_issue" or "group" or "event") ||
+                !payload.TryGetProperty("items", out var itemsEl) || itemsEl.ValueKind != JsonValueKind.Array)
+            {
+                return Results.Ok(new { ignored = true });
+            }
+            var parentId = Str(payload, "parentId");
+
+            var fresh = new List<FollowedItem>();
+            foreach (var it in itemsEl.EnumerateArray())
+            {
+                if (Str(it, "id") is not { } itemId || fresh.Any(x => x.ProviderItemId == itemId)) continue;
+                if (await db.FollowedItems.AnyAsync(
+                        x => x.AccountId == accountId && x.Kind == kind && x.ProviderItemId == itemId, ct))
+                    continue;
+                fresh.Add(new FollowedItem
+                {
+                    AccountId = accountId,
+                    Provider = provider,
+                    Kind = kind,
+                    ProviderItemId = itemId,
+                    ParentId = parentId,
+                    Title = Str(it, "title"),
+                    Url = Str(it, "url"),
+                    RawJson = it.TryGetProperty("data", out var data) ? data.GetRawText() : null,
+                });
+            }
+
+            var notify = await FollowScope.WatchedSinceAsync(db, accountId, parentId is null ? kind : $"{kind}:{parentId}", ct) is not null;
+            db.FollowedItems.AddRange(fresh);
+            await db.SaveChangesAsync(ct);
+
+            if (notify)
+                foreach (var item in fresh)
+                    await dispatcher.DispatchAsync(WebhookEvent.Followed(item), item.Id, ct);
+            return Results.Ok(new { stored = fresh.Count, notified = notify ? fresh.Count : 0 });
+        });
+
+        // ---- One group's latest posts from a connector's follow poller — stored as regular
+        // posts tagged with the group, same first-list-is-silent rule as /items. ----
+        group.MapPost("/webhooks/{provider}/groups/posts", async (
+            string provider, HttpRequest request, AppDbContext db, CustomerWebhookDispatcher dispatcher,
+            CancellationToken ct) =>
+        {
+            using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var payload = doc.RootElement;
+
+            if (!payload.TryGetProperty("accountId", out var accEl) ||
+                !Guid.TryParse(accEl.GetString(), out var accountId) ||
+                Str(payload, "groupUrn") is not { } groupUrn ||
+                !payload.TryGetProperty("posts", out var postsEl) || postsEl.ValueKind != JsonValueKind.Array)
+            {
+                return Results.Ok(new { ignored = true });
+            }
+
+            var fresh = new List<UnifiedPost>();
+            foreach (var p in postsEl.EnumerateArray())
+            {
+                var connectorPost = JsonSerializer.Deserialize<ConnectorPost>(p.GetRawText(), JsonOptions);
+                if (connectorPost?.ProviderPostUrn is not { } urn || fresh.Any(x => x.ProviderPostUrn == urn)) continue;
+                if (await db.Posts.AnyAsync(x => x.AccountId == accountId && x.ProviderPostUrn == urn, ct)) continue;
+                var post = new UnifiedPost { AccountId = accountId, Provider = provider, ProviderPostUrn = urn, GroupUrn = groupUrn };
+                AccountEndpoints.ApplyPostFields(post, connectorPost);
+                fresh.Add(post);
+            }
+
+            // A group feed is relevance-sorted, not newest-first, so a post missing from an
+            // earlier list can still be old (seen live) — only posts published after we
+            // started watching the group are news.
+            var watchedSince = await FollowScope.WatchedSinceAsync(db, accountId, $"group_posts:{groupUrn}", ct);
+            db.Posts.AddRange(fresh);
+            await db.SaveChangesAsync(ct);
+
+            var news = watchedSince is null ? [] : fresh.Where(p => p.PublishedAt > watchedSince).ToList();
+            foreach (var post in news)
+                await dispatcher.DispatchAsync(WebhookEvent.GroupPost(post), post.Id, ct);
+            return Results.Ok(new { stored = fresh.Count, notified = news.Count });
         });
 
         // ---- A new comment on one of the account's own posts, detected by the poller ----

@@ -158,6 +158,80 @@ public class LinkedInConnectorClient(HttpClient http)
             $"/accounts/{accountId}/profiles/{Uri.EscapeDataString(profileUrn)}/posts?count={count}",
             "linkedin profile posts fetch failed", ct);
 
+    /// <summary>One page (10, LinkedIn's fixed size) of the newsletters the account is
+    /// subscribed to. Only SeriesUrn/Slug/ShareableLink are set — GetNewsletterAsync(Slug) has the rest.</summary>
+    public async Task<List<ConnectorNewsletter>> GetMyNewslettersAsync(
+        Guid accountId, int start = 0, CancellationToken ct = default)
+    {
+        var path = $"/accounts/{accountId}/newsletters?start={start}";
+        var resp = await http.GetAsync(path, ct);
+        if (resp.IsSuccessStatusCode)
+            return await resp.Content.ReadFromJsonAsync<List<ConnectorNewsletter>>(ct) ?? [];
+
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        throw new ConnectorException((int)resp.StatusCode, $"linkedin newsletter subscriptions fetch failed: {body}");
+    }
+
+    /// <summary>A LinkedIn Newsletter's metadata by its public slug — already normalized
+    /// by the connector. <paramref name="slug"/> is the last path segment of
+    /// linkedin.com/newsletters/&lt;slug&gt;.</summary>
+    public async Task<ConnectorNewsletter?> GetNewsletterAsync(Guid accountId, string slug, CancellationToken ct = default)
+    {
+        var path = $"/accounts/{accountId}/newsletters/{Uri.EscapeDataString(slug)}";
+        var resp = await http.GetAsync(path, ct);
+        if (resp.IsSuccessStatusCode)
+            return await resp.Content.ReadFromJsonAsync<ConnectorNewsletter>(ct);
+
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        throw new ConnectorException((int)resp.StatusCode, $"linkedin newsletter fetch failed: {body}");
+    }
+
+    /// <summary>A newsletter's issues (articles), newest first. <paramref name="seriesUrn"/>
+    /// comes from GetNewsletterAsync's SeriesUrn field.</summary>
+    public async Task<List<ConnectorNewsletterIssue>> GetNewsletterIssuesAsync(
+        Guid accountId, string seriesUrn, int count = 6, int start = 0, CancellationToken ct = default)
+    {
+        var path = $"/accounts/{accountId}/newsletters/{Uri.EscapeDataString(seriesUrn)}/issues?count={count}&start={start}";
+        var resp = await http.GetAsync(path, ct);
+        if (resp.IsSuccessStatusCode)
+            return await resp.Content.ReadFromJsonAsync<List<ConnectorNewsletterIssue>>(ct) ?? [];
+
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        throw new ConnectorException((int)resp.StatusCode, $"linkedin newsletter issues fetch failed: {body}");
+    }
+
+    /// <summary>Groups the account belongs to (one page) + the total count.</summary>
+    public Task<ConnectorGroupPage?> GetMyGroupsAsync(Guid accountId, int count = 10, int start = 0, CancellationToken ct = default) =>
+        Get<ConnectorGroupPage>($"/accounts/{accountId}/groups?count={count}&start={start}", "linkedin groups fetch failed", ct);
+
+    /// <summary>A LinkedIn group's details. <paramref name="groupId"/> is the number in linkedin.com/groups/&lt;id&gt;/.</summary>
+    public Task<ConnectorGroup?> GetGroupAsync(Guid accountId, string groupId, CancellationToken ct = default) =>
+        Get<ConnectorGroup>($"/accounts/{accountId}/groups/{Uri.EscapeDataString(groupId)}", "linkedin group fetch failed", ct);
+
+    /// <summary>A LinkedIn group's posts — same normalization as the feed.</summary>
+    public Task<List<ConnectorPost>> GetGroupPostsAsync(
+        Guid accountId, string groupId, int count = 10, int start = 0, CancellationToken ct = default) =>
+        GetPosts($"/accounts/{accountId}/groups/{Uri.EscapeDataString(groupId)}/posts?count={count}&start={start}",
+            "linkedin group posts fetch failed", ct);
+
+    /// <summary>The account's events — ids only; GetEventAsync has the details.</summary>
+    public async Task<List<ConnectorEventRef>> GetMyEventsAsync(Guid accountId, int count = 10, int start = 0, CancellationToken ct = default) =>
+        await Get<List<ConnectorEventRef>>($"/accounts/{accountId}/events?count={count}&start={start}", "linkedin events fetch failed", ct) ?? [];
+
+    /// <summary>A LinkedIn event's details. <paramref name="eventId"/> is the number in linkedin.com/events/&lt;id&gt;/.</summary>
+    public Task<ConnectorEvent?> GetEventAsync(Guid accountId, string eventId, CancellationToken ct = default) =>
+        Get<ConnectorEvent>($"/accounts/{accountId}/events/{Uri.EscapeDataString(eventId)}", "linkedin event fetch failed", ct);
+
+    private async Task<T?> Get<T>(string path, string errorPrefix, CancellationToken ct)
+    {
+        var resp = await http.GetAsync(path, ct);
+        if (resp.IsSuccessStatusCode)
+            return await resp.Content.ReadFromJsonAsync<T>(ct);
+
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        throw new ConnectorException((int)resp.StatusCode, $"{errorPrefix}: {body}");
+    }
+
     private async Task<List<ConnectorPost>> GetPosts(string path, string errorPrefix, CancellationToken ct)
     {
         var resp = await http.GetAsync(path, ct);
@@ -260,3 +334,33 @@ public record ConnectorComment(string CommentUrn, string? Text, string? AuthorNa
 /// <summary>One repost of a post. No timestamp field exists in LinkedIn's response
 /// for a reshare event itself, so "when" isn't available here.</summary>
 public record ConnectorRepost(string? ReposterName, string? ReposterUrn, string? QuoteText);
+
+/// <summary>A LinkedIn Newsletter's own metadata + this account's subscribe state.</summary>
+public record ConnectorNewsletter(
+    string SeriesUrn, string? Title, string? Description, int? IssueCount,
+    string? AuthorUrn, string? ShareableLink, string? Logo,
+    bool? Subscribed, int? SubscriberCount, string? Slug = null);
+
+/// <summary>A LinkedIn group. The detail-only fields are null in a list.</summary>
+public record ConnectorGroup(
+    string GroupUrn, string? GroupId, string? Name, int? MemberCount, bool? PublicVisibility,
+    string? Logo, string? MembershipStatus,
+    string? Description = null, string? Rules = null, bool? PostApprovalEnabled = null, DateTimeOffset? CreatedAt = null);
+
+public record ConnectorGroupPage(int? Total, List<ConnectorGroup> Groups);
+
+public record ConnectorEventRef(string EventId, string EventUrn);
+
+/// <summary>A LinkedIn event. ViewerStatus is this account's RSVP state (e.g. ATTENDING, NOT_INTERESTED).</summary>
+public record ConnectorEvent(
+    string EventUrn, string EventId, string? Name, string? Description,
+    DateTimeOffset? StartAt, DateTimeOffset? EndAt, string? TimeZone, string? LifecycleState, bool? Cancelled,
+    string? Venue, string? Address, string? ExternalUrl, string? Url, string? Image, string? AttendeeSummary,
+    string? OrganizerCompanyUrn, string? OrganizerProfileUrn, string? ViewerStatus);
+
+/// <summary>One issue (article) of a newsletter — a differently-shaped post than a
+/// regular feed update, so it isn't a ConnectorPost.</summary>
+public record ConnectorNewsletterIssue(
+    string? ArticleUrn, string? ProviderPostUrn, string? SocialDetailUrn,
+    string? Title, string? AuthorName, string? Url, string? Image,
+    int? ReactionCount, int? CommentCount, int? RepostCount);

@@ -87,6 +87,31 @@ public record WebhookEvent(
         OccurredAt: DateTime.UtcNow,
         Data: new PostPayload(p.ProviderPostUrn, p.AuthorName, p.AuthorUrn, p.Text, p.Url, p.PublishedAt));
 
+    // "linkedin_group.*", not "group.*": those are WhatsApp's, with a different payload.
+    public static WebhookEvent GroupPost(UnifiedPost p) => new(
+        Id: NewId(),
+        Type: "linkedin_group.post_created",
+        Provider: p.Provider,
+        AccountId: p.AccountId,
+        OccurredAt: DateTime.UtcNow,
+        Data: new GroupPostPayload(p.GroupUrn!, p.ProviderPostUrn, p.AuthorName, p.AuthorUrn, p.Text, p.Url, p.PublishedAt));
+
+    public static WebhookEvent Followed(FollowedItem i) => new(
+        Id: NewId(),
+        Type: i.Kind switch
+        {
+            "newsletter" => "newsletter.subscribed",
+            "newsletter_issue" => "newsletter.issue_published",
+            "group" => "linkedin_group.joined",
+            "event" => "event.added",
+            _ => $"{i.Kind}.added",
+        },
+        Provider: i.Provider,
+        AccountId: i.AccountId,
+        OccurredAt: DateTime.UtcNow,
+        Data: new FollowedItemPayload(i.Kind, i.ProviderItemId, i.ParentId, i.Title, i.Url,
+            i.RawJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(i.RawJson)));
+
     public static WebhookEvent PostComment(UnifiedComment c) => new(
         Id: NewId(),
         Type: "post.comment_added",
@@ -141,6 +166,13 @@ public record PollVotePayload(string ChatId, string PollMessageId, string VoterI
 
 public record PostPayload(
     string PostUrn, string? AuthorName, string? AuthorUrn, string? Text, string? Url, DateTime PublishedAt);
+
+public record GroupPostPayload(
+    string GroupUrn, string PostUrn, string? AuthorName, string? AuthorUrn, string? Text, string? Url, DateTime PublishedAt);
+
+/// <summary>Details is the connector's normalized item (event times/venue, group member count, issue image, ...).</summary>
+public record FollowedItemPayload(
+    string Kind, string Id, string? ParentId, string? Title, string? Url, System.Text.Json.JsonElement? Details);
 
 public record PostCommentPayload(
     string PostUrn, string CommentUrn, string? Text, string? AuthorName, string? AuthorUrn, DateTime OccurredAt);

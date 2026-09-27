@@ -54,7 +54,20 @@ const forwardPostReaction = (accountId, postUrn, reaction, logger) =>
 const forwardRepost = (accountId, postUrn, repost, logger) =>
   postToBackend("/api/webhooks/linkedin/posts/reposts", { accountId, postUrn, repost }, logger);
 
+// One whole list from the follow poller — the backend needs the full list, not
+// just what's new, to tell a first poll (stored silently) from a later one.
+// kind: "newsletter"|"newsletter_issue"|"group"|"event"; parentId: seriesUrn for
+// issues; each item: { id, title?, url?, data }.
+const forwardFollowedItems = (accountId, kind, parentId, items, logger) =>
+  postToBackend("/api/webhooks/linkedin/items", { accountId, kind, parentId, items }, logger);
+
+// One group's latest posts (extractPosts shape), same full-list rule as above.
+const forwardGroupPosts = (accountId, groupUrn, posts, logger) =>
+  postToBackend("/api/webhooks/linkedin/groups/posts", { accountId, groupUrn, posts }, logger);
+
 module.exports = {
+  forwardFollowedItems,
+  forwardGroupPosts,
   postToBackend,
   reportStatus,
   forwardMessage,

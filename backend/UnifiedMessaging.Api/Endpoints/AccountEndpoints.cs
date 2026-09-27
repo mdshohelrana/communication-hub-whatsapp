@@ -323,6 +323,24 @@ public static class AccountEndpoints
             return Results.Ok(rows);
         });
 
+        // Newsletters, newsletter issues, groups and events the follow poller has stored,
+        // newest first. ?kind= narrows to one of newsletter|newsletter_issue|group|event.
+        group.MapGet("/{id:guid}/followed-items", async (
+            Guid id, HttpRequest http, AppDbContext db, CancellationToken ct, string? kind = null, int take = 50) =>
+        {
+            var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
+            if (error is not null) return error;
+            if (account!.Provider != "linkedin")
+                return Results.BadRequest(new { error = "followed items are LinkedIn-only" });
+
+            var rows = await db.FollowedItems.AsNoTracking()
+                .Where(x => x.AccountId == id && (kind == null || x.Kind == kind))
+                .OrderByDescending(x => x.DetectedAt)
+                .Take(Math.Clamp(take, 1, 200))
+                .ToListAsync(ct);
+            return Results.Ok(rows);
+        });
+
         // The account's own home feed — fetched live on demand, stored + deduped, rows returned.
         group.MapGet("/{id:guid}/feed", async (
             Guid id, HttpRequest http, AppDbContext db, LinkedInConnectorClient connector, CancellationToken ct, int take = 20) =>
@@ -441,6 +459,76 @@ public static class AccountEndpoints
             }
         });
 
+        // Newsletters the account is subscribed to, 10 per page from ?start= (read-only,
+        // on demand — see LinkedInConnectorClient.GetMyNewslettersAsync). Not persisted.
+        group.MapGet("/{id:guid}/newsletters", async (
+            Guid id, HttpRequest http, AppDbContext db,
+            LinkedInConnectorClient connector, CancellationToken ct, int start = 0) =>
+        {
+            var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
+            if (error is not null) return error;
+            if (account!.Provider != "linkedin")
+                return Results.BadRequest(new { error = "newsletters are LinkedIn-only" });
+            if (account.Status != AccountStatus.Connected)
+                return Results.Conflict(new { error = $"Account is '{account.Status}', not connected." });
+
+            try
+            {
+                return Results.Ok(await connector.GetMyNewslettersAsync(id, start, ct));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
+        // A LinkedIn Newsletter's metadata by its public slug (read-only, on demand) —
+        // not persisted, same reasoning as reactions/reposts. :slug is the last path
+        // segment of linkedin.com/newsletters/<slug>.
+        group.MapGet("/{id:guid}/newsletters/{slug}", async (
+            Guid id, string slug, HttpRequest http, AppDbContext db,
+            LinkedInConnectorClient connector, CancellationToken ct) =>
+        {
+            var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
+            if (error is not null) return error;
+            if (account!.Provider != "linkedin")
+                return Results.BadRequest(new { error = "newsletters are LinkedIn-only" });
+            if (account.Status != AccountStatus.Connected)
+                return Results.Conflict(new { error = $"Account is '{account.Status}', not connected." });
+
+            try
+            {
+                return Results.Ok(await connector.GetNewsletterAsync(id, slug, ct));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
+        // A newsletter's issues, newest first (read-only, on demand). :seriesUrn comes
+        // from the SeriesUrn field returned above.
+        group.MapGet("/{id:guid}/newsletters/{seriesUrn}/issues", async (
+            Guid id, string seriesUrn, HttpRequest http, AppDbContext db,
+            LinkedInConnectorClient connector, CancellationToken ct, int take = 6, int start = 0) =>
+        {
+            var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
+            if (error is not null) return error;
+            if (account!.Provider != "linkedin")
+                return Results.BadRequest(new { error = "newsletters are LinkedIn-only" });
+            if (account.Status != AccountStatus.Connected)
+                return Results.Conflict(new { error = $"Account is '{account.Status}', not connected." });
+
+            try
+            {
+                return Results.Ok(await connector.GetNewsletterIssuesAsync(id, seriesUrn, take, start, ct));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
         // A specific member's posts — same fetch-store-return shape as /feed.
         group.MapGet("/{id:guid}/profiles/{profileUrn}/posts", async (
             Guid id, string profileUrn, HttpRequest http, AppDbContext db,
@@ -464,17 +552,23 @@ public static class AccountEndpoints
             }
         });
 
-        // List WhatsApp groups the account is in (so you can grab a group JID to message).
+        // List the groups the account is in. WhatsApp: so you can grab a group JID to
+        // message. LinkedIn: one page ({ total, groups }) of the groups it's a member of.
         group.MapGet("/{id:guid}/groups", async (
-            Guid id, HttpRequest http, AppDbContext db, WhatsAppConnectorClient connector, CancellationToken ct) =>
+            Guid id, HttpRequest http, AppDbContext db, WhatsAppConnectorClient connector,
+            LinkedInConnectorClient linkedIn, CancellationToken ct, int take = 10, int start = 0) =>
         {
             var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
             if (error is not null) return error;
-            if (account!.Provider != "whatsapp")
-                return Results.BadRequest(new { error = "group listing is WhatsApp-only" });
+            if (account!.Provider is not ("whatsapp" or "linkedin"))
+                return Results.BadRequest(new { error = "group listing is WhatsApp/LinkedIn-only" });
 
             try
             {
+                if (account.Provider == "linkedin")
+                    return account.Status != AccountStatus.Connected
+                        ? Results.Conflict(new { error = $"Account is '{account.Status}', not connected." })
+                        : Results.Ok(await linkedIn.GetMyGroupsAsync(id, take, start, ct));
                 return Results.Ok(await connector.GetGroupsAsync(id, ct));
             }
             catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
@@ -483,19 +577,91 @@ public static class AccountEndpoints
             }
         });
 
-        // Full metadata + participant list for one group.
+        // One group's details. WhatsApp: full metadata + participants, by group JID.
+        // LinkedIn: by the number in linkedin.com/groups/<id>/.
         group.MapGet("/{id:guid}/groups/{groupJid}", async (
             Guid id, string groupJid, HttpRequest http, AppDbContext db,
-            WhatsAppConnectorClient connector, CancellationToken ct) =>
+            WhatsAppConnectorClient connector, LinkedInConnectorClient linkedIn, CancellationToken ct) =>
         {
             var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
             if (error is not null) return error;
-            if (account!.Provider != "whatsapp")
-                return Results.BadRequest(new { error = "groups are WhatsApp-only" });
+            if (account!.Provider is not ("whatsapp" or "linkedin"))
+                return Results.BadRequest(new { error = "groups are WhatsApp/LinkedIn-only" });
 
             try
             {
+                if (account.Provider == "linkedin")
+                    return account.Status != AccountStatus.Connected
+                        ? Results.Conflict(new { error = $"Account is '{account.Status}', not connected." })
+                        : Results.Ok(await linkedIn.GetGroupAsync(id, groupJid, ct));
                 return Results.Content(await connector.GetGroupMetadataAsync(id, groupJid, ct), "application/json");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
+        // A LinkedIn group's posts — same fetch-store-return shape as /feed.
+        group.MapGet("/{id:guid}/groups/{groupId}/posts", async (
+            Guid id, string groupId, HttpRequest http, AppDbContext db,
+            LinkedInConnectorClient connector, CancellationToken ct, int take = 10, int start = 0) =>
+        {
+            var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
+            if (error is not null) return error;
+            if (account!.Provider != "linkedin")
+                return Results.BadRequest(new { error = "group posts are LinkedIn-only" });
+            if (account.Status != AccountStatus.Connected)
+                return Results.Conflict(new { error = $"Account is '{account.Status}', not connected." });
+
+            try
+            {
+                var posts = await connector.GetGroupPostsAsync(id, groupId, take, start, ct);
+                return Results.Ok(await StorePostsAsync(db, id, "linkedin", posts, ct, $"urn:li:fsd_group:{groupId}"));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
+        // The LinkedIn account's events — ids only; /events/{eventId} has the details. Not persisted.
+        group.MapGet("/{id:guid}/events", async (
+            Guid id, HttpRequest http, AppDbContext db,
+            LinkedInConnectorClient connector, CancellationToken ct, int take = 10, int start = 0) =>
+        {
+            var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
+            if (error is not null) return error;
+            if (account!.Provider != "linkedin")
+                return Results.BadRequest(new { error = "events are LinkedIn-only" });
+            if (account.Status != AccountStatus.Connected)
+                return Results.Conflict(new { error = $"Account is '{account.Status}', not connected." });
+
+            try
+            {
+                return Results.Ok(await connector.GetMyEventsAsync(id, take, start, ct));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
+        // A LinkedIn event's details by the number in linkedin.com/events/<id>/. Not persisted.
+        group.MapGet("/{id:guid}/events/{eventId}", async (
+            Guid id, string eventId, HttpRequest http, AppDbContext db,
+            LinkedInConnectorClient connector, CancellationToken ct) =>
+        {
+            var (account, error) = await AccountAuth.ResolveAsync(id, http, db, ct);
+            if (error is not null) return error;
+            if (account!.Provider != "linkedin")
+                return Results.BadRequest(new { error = "events are LinkedIn-only" });
+            if (account.Status != AccountStatus.Connected)
+                return Results.Conflict(new { error = $"Account is '{account.Status}', not connected." });
+
+            try
+            {
+                return Results.Ok(await connector.GetEventAsync(id, eventId, ct));
             }
             catch (Exception ex) when (ex is HttpRequestException or ConnectorException)
             {
@@ -671,7 +837,8 @@ public static class AccountEndpoints
     /// belong to this fetch (whether newly inserted or already on file).
     /// </summary>
     private static async Task<List<UnifiedPost>> StorePostsAsync(
-        AppDbContext db, Guid accountId, string provider, List<ConnectorPost> fetched, CancellationToken ct)
+        AppDbContext db, Guid accountId, string provider, List<ConnectorPost> fetched, CancellationToken ct,
+        string? groupUrn = null)
     {
         var result = new List<UnifiedPost>();
         foreach (var p in fetched)
@@ -684,6 +851,7 @@ public static class AccountEndpoints
             // fetch) actually reaches rows the account already had before that change.
             var post = existing ?? new UnifiedPost { AccountId = accountId, Provider = provider, ProviderPostUrn = p.ProviderPostUrn };
             ApplyPostFields(post, p);
+            post.GroupUrn ??= groupUrn;
 
             if (existing is null) db.Posts.Add(post);
             result.Add(post);

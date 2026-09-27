@@ -56,6 +56,12 @@ module.exports = {
   // Conversation-poll backstop (with jitter). Also the primary receive path when
   // REALTIME_ENABLED is false or the SSE stream is down.
   pollIntervalMs: int(process.env.POLL_INTERVAL_MS, 90000),
+  // Newsletters / groups / events poller — much slower than the conversation
+  // poll because every call is metered against the daily read cap. Each tick
+  // refreshes the three lists (~7 reads) and checks FOLLOW_POLL_PER_TICK
+  // newsletters for new issues + that many groups for new posts, round-robin.
+  followPollIntervalMs: int(process.env.FOLLOW_POLL_INTERVAL_MS, 2 * 60 * 60 * 1000),
+  followPollPerTick: int(process.env.FOLLOW_POLL_PER_TICK, 3),
   realtimeEnabled: bool(process.env.REALTIME_ENABLED, true),
 
   // Auto-reconnect backoff (ms) for the realtime stream.

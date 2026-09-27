@@ -180,8 +180,9 @@ Event types: `message.received`, `message.sent`, `message.reaction_added`,
 `group.participant_promoted`, `group.participant_demoted`, `group.subject_updated`,
 `group.description_updated`, `group.joined`, `group.updated`, `poll.vote`,
 `account.connected`, `account.needs_reauth`, `post.received`,
-`post.comment_added`, `post.reaction_added`, `post.reposted` (LinkedIn-only —
-see below).
+`post.comment_added`, `post.reaction_added`, `post.reposted`,
+`newsletter.subscribed`, `newsletter.issue_published`, `linkedin_group.joined`,
+`linkedin_group.post_created`, `event.added` (LinkedIn-only — see below).
 
 `message.*` payloads carry `replyTo { messageId, text, senderId }`, `mentions[]`,
 and `poll { name, options }` when present.
@@ -385,6 +386,25 @@ Store-then-notify, same as every other event in this system — the database
 row is committed before the webhook fires, so a failed delivery never loses
 the underlying data (it's already in Postgres, retryable via the normal
 `GET /api/webhooks/{subscriptionId}/deliveries` inspection).
+
+### Newsletters, groups and events
+
+A second, slower poller (`FOLLOW_POLL_INTERVAL_MS`, default 2h — every call
+counts against the daily read cap) watches what the account follows. Each tick:
+
+1. Refreshes the account's newsletter subscriptions, groups and events. A new
+   one → stored in `FollowedItems` + `newsletter.subscribed` /
+   `linkedin_group.joined` / `event.added`.
+2. Checks `FOLLOW_POLL_PER_TICK` (default 3) newsletters for new issues →
+   `newsletter.issue_published`, and that many groups for new posts → stored in
+   `Posts` with `GroupUrn` set + `linkedin_group.post_created`. Round-robin, so
+   with 28 newsletters a new issue can take up to ~19h to be noticed.
+
+The first time a list is seen (per account, per newsletter, per group) it's the
+backlog, not news: it's stored without webhooks, and `FollowScopes` records
+when watching began. A group's feed is relevance-sorted, so a group post
+only notifies if it was published after that. Stored items:
+`GET /api/accounts/{id}/followed-items?kind=newsletter|newsletter_issue|group|event`.
 
 ---
 

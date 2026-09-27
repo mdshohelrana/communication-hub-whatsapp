@@ -96,6 +96,76 @@ namespace UnifiedMessaging.Api.Data.Migrations
                     b.ToTable("Conversations");
                 });
 
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.FollowScope", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "Scope")
+                        .IsUnique();
+
+                    b.ToTable("FollowScopes");
+                });
+
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.FollowedItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("DetectedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ParentId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderItemId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("RawJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Title")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Url")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "Kind", "ParentId");
+
+                    b.HasIndex("AccountId", "Kind", "ProviderItemId")
+                        .IsUnique();
+
+                    b.ToTable("FollowedItems");
+                });
+
             modelBuilder.Entity("UnifiedMessaging.Api.Models.PostEngagement", b =>
                 {
                     b.Property<Guid>("Id")
@@ -482,6 +552,9 @@ namespace UnifiedMessaging.Api.Data.Migrations
                     b.Property<string>("DocumentUrl")
                         .HasColumnType("text");
 
+                    b.Property<string>("GroupUrn")
+                        .HasColumnType("text");
+
                     b.PrimitiveCollection<List<string>>("Images")
                         .IsRequired()
                         .HasColumnType("text[]");
@@ -532,6 +605,8 @@ namespace UnifiedMessaging.Api.Data.Migrations
                         .HasColumnType("text[]");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "GroupUrn");
 
                     b.HasIndex("AccountId", "ProviderPostUrn")
                         .IsUnique();
@@ -621,6 +696,28 @@ namespace UnifiedMessaging.Api.Data.Migrations
                 });
 
             modelBuilder.Entity("UnifiedMessaging.Api.Models.Conversation", b =>
+                {
+                    b.HasOne("UnifiedMessaging.Api.Models.UnifiedAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.FollowScope", b =>
+                {
+                    b.HasOne("UnifiedMessaging.Api.Models.UnifiedAccount", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
+                });
+
+            modelBuilder.Entity("UnifiedMessaging.Api.Models.FollowedItem", b =>
                 {
                     b.HasOne("UnifiedMessaging.Api.Models.UnifiedAccount", "Account")
                         .WithMany()

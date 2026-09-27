@@ -12,6 +12,8 @@ const {
   forwardPostComment,
   forwardPostReaction,
   forwardRepost,
+  forwardFollowedItems,
+  forwardGroupPosts,
 } = require("./backend");
 const { Identity } = require("./identity");
 const { Scheduler } = require("./scheduler");
@@ -323,6 +325,7 @@ class SessionManager {
     }
 
     this._startPoller(accountId);
+    this._startFollowPoller(accountId);
     if (config.realtimeEnabled) this._startRealtime(accountId);
     return this.snapshot(accountId);
   }
@@ -484,6 +487,76 @@ class SessionManager {
     return extractPosts(data);
   }
 
+  /** One page (10) of the newsletters the account is subscribed to (read-only, on demand). */
+  async getMyNewsletters(accountId, opts) {
+    const session = this._requireConnected(accountId);
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getMyNewsletters(opts), session);
+    return extractNewsletters(data);
+  }
+
+  /** A newsletter's metadata by its public slug (read-only, on demand). */
+  async getNewsletter(accountId, slug) {
+    const session = this._requireConnected(accountId);
+    if (!slug) throw badRequest("slug is required");
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getNewsletter(slug), session);
+    return extractNewsletter(data);
+  }
+
+  /** A newsletter's issues, newest first (read-only, on demand). seriesUrn comes from getNewsletter(). */
+  async getNewsletterIssues(accountId, seriesUrn, opts) {
+    const session = this._requireConnected(accountId);
+    if (!seriesUrn) throw badRequest("seriesUrn is required");
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getNewsletterIssues(seriesUrn, opts), session);
+    return extractNewsletterIssues(data);
+  }
+
+  /** Groups the account belongs to, one page + total (read-only, on demand). */
+  async getMyGroups(accountId, opts) {
+    const session = this._requireConnected(accountId);
+    if (!session.memberUrn) throw conflict("member profile urn not known yet");
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getMyGroups(session.memberUrn, opts), session);
+    return extractGroups(data);
+  }
+
+  /** A group's details by numeric id (read-only, on demand). */
+  async getGroup(accountId, groupId) {
+    const session = this._requireConnected(accountId);
+    if (!/^\d+$/.test(groupId ?? "")) throw badRequest("groupId must be numeric");
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getGroup(groupId), session);
+    return extractGroup(data);
+  }
+
+  /** A group's posts (read-only, on demand), same normalization as getFeed. */
+  async getGroupPosts(accountId, groupId, opts) {
+    const session = this._requireConnected(accountId);
+    if (!/^\d+$/.test(groupId ?? "")) throw badRequest("groupId must be numeric");
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getGroupPosts(groupId, opts), session);
+    return extractGroupPosts(data);
+  }
+
+  /** The account's events — ids only; getEvent has the details (read-only, on demand). */
+  async getMyEvents(accountId, opts) {
+    const session = this._requireConnected(accountId);
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getMyEvents(opts), session);
+    return extractEventIds(data);
+  }
+
+  /** An event's details by numeric id (read-only, on demand). */
+  async getEvent(accountId, eventId) {
+    const session = this._requireConnected(accountId);
+    if (!/^\d+$/.test(eventId ?? "")) throw badRequest("eventId must be numeric");
+    await session.sched.schedule("read", { outbound: false });
+    const data = await withErrorTag(() => session.voyager.getEvent(eventId), session);
+    return extractEvent(data);
+  }
+
   _requireConnected(accountId) {
     const session = this.sessions.get(accountId);
     if (!session || session.status !== "connected") throw conflict("account not connected");
@@ -574,6 +647,12 @@ class SessionManager {
    * actual reactor/commenter/reposter list when a count has gone up since
    * last tick, instead of re-fetching every list on every tick regardless —
    * the same restraint Unipile's own docs describe for LinkedIn polling.
+   *
+   * ponytail: this is a net-count heuristic, not a true diff — if a reaction
+   * is added and a different one removed in the same polling window, the
+   * count can look unchanged (or even lower) and the new reactor is missed.
+   * Accepted trade-off: catching it would mean diffing the full list every
+   * tick, exactly the request volume this optimization exists to avoid.
    */
   async _pollPostsOnce(accountId, log) {
     const session = this.sessions.get(accountId);
@@ -653,6 +732,113 @@ class SessionManager {
         }
       }
     }
+  }
+
+  // ---- newsletters / groups / events poller ----
+
+  _startFollowPoller(accountId) {
+    const session = this.sessions.get(accountId);
+    if (!session) return;
+    const log = this.logger.child({ accountId });
+
+    const tick = async () => {
+      if (!this.sessions.has(accountId)) return;
+      try {
+        if (!session.sched.inCooldown) await this._pollFollowsOnce(accountId, log);
+      } catch (err) {
+        this._debug({ accountId, followPollError: err.message });
+      } finally {
+        if (this.sessions.has(accountId)) {
+          const jitter = Math.floor(Math.random() * 0.1 * config.followPollIntervalMs);
+          session.followTimer = setTimeout(tick, config.followPollIntervalMs + jitter);
+        }
+      }
+    };
+    // Well after connect, so it never competes with the conversation poll's first ticks.
+    session.followTimer = setTimeout(tick, 5 * 60_000);
+  }
+
+  /**
+   * Sends the account's newsletters, groups and events, plus a few
+   * newsletters' latest issues and groups' latest posts, to the backend as
+   * whole lists. The backend stores what's new and fires the webhooks —
+   * dedupe and "is this the first poll" both live there, in the database, so
+   * they survive restarts.
+   *
+   * ponytail: round-robin, FOLLOW_POLL_PER_TICK newsletters + groups per tick,
+   * so with 28 newsletters at 3/tick every 2h a new issue can take ~19h to be
+   * noticed. The daily read cap is the ceiling; raise PER_TICK or shorten the
+   * interval if the account's cap allows.
+   */
+  async _pollFollowsOnce(accountId, log) {
+    const session = this.sessions.get(accountId);
+    if (!session || !session.memberUrn) return;
+    const read = () => session.sched.schedule("read", { outbound: false }); // throws at the daily cap → ends the tick
+    const perTick = config.followPollPerTick;
+
+    // Newsletter subscriptions — 10 per page, server-fixed; capped at 5 pages.
+    const newsletters = [];
+    for (let start = 0; start < 50; start += 10) {
+      await read();
+      const page = extractNewsletters(await session.voyager.getMyNewsletters({ start }));
+      newsletters.push(...page);
+      if (page.length < 10) break;
+    }
+    await forwardFollowedItems(
+      accountId, "newsletter", null,
+      newsletters.map((n) => ({ id: n.seriesUrn, title: n.slug, url: n.shareableLink, data: n })),
+      log,
+    );
+
+    // Groups joined — capped at 5 pages.
+    const groups = [];
+    for (let start = 0; start < 50; start += 10) {
+      await read();
+      const page = extractGroups(await session.voyager.getMyGroups(session.memberUrn, { start, count: 10 }));
+      groups.push(...page.groups);
+      if (page.groups.length < 10 || groups.length >= (page.total ?? 0)) break;
+    }
+    await forwardFollowedItems(
+      accountId, "group", null,
+      groups.map((g) => ({ id: g.groupUrn, title: g.name, url: `https://www.linkedin.com/groups/${g.groupId}/`, data: g })),
+      log,
+    );
+
+    // Events — the list only carries ids, so details are fetched once per id per
+    // session (session.eventDetails), not on every tick.
+    await read();
+    const events = [];
+    for (const { eventId, eventUrn } of extractEventIds(await session.voyager.getMyEvents({ count: 10 }))) {
+      if (!session.eventDetails.has(eventUrn)) {
+        await read();
+        session.eventDetails.set(eventUrn, extractEvent(await session.voyager.getEvent(eventId)));
+      }
+      const ev = session.eventDetails.get(eventUrn);
+      events.push({ id: eventUrn, title: ev?.name ?? null, url: `https://www.linkedin.com/events/${eventId}/`, data: ev });
+    }
+    await forwardFollowedItems(accountId, "event", null, events, log);
+
+    // New issues, a few newsletters per tick.
+    for (const n of _takeRoundRobin(newsletters, session.followCursor, "newsletters", perTick)) {
+      await read();
+      const issues = extractNewsletterIssues(await session.voyager.getNewsletterIssues(n.seriesUrn, { count: 3 }));
+      await forwardFollowedItems(
+        accountId, "newsletter_issue", n.seriesUrn,
+        issues
+          .filter((i) => i.articleUrn ?? i.providerPostUrn)
+          .map((i) => ({ id: i.articleUrn ?? i.providerPostUrn, title: i.title, url: i.url, data: i })),
+        log,
+      );
+    }
+
+    // New posts, a few groups per tick — stored as regular posts tagged with their group.
+    for (const g of _takeRoundRobin(groups, session.followCursor, "groups", perTick)) {
+      await read();
+      // 10, not fewer: the feed is relevance-sorted, so a small page can skip a new post.
+      const posts = extractGroupPosts(await session.voyager.getGroupPosts(g.groupId, { count: 10 }));
+      await forwardGroupPosts(accountId, g.groupUrn, posts, log);
+    }
+    this._debug({ accountId, followPolled: { newsletters: newsletters.length, groups: groups.length } });
   }
 
   _forwardNotification(accountId, n, log) {
@@ -794,6 +980,7 @@ class SessionManager {
     const session = this.sessions.get(accountId);
     if (!session) return;
     clearTimeout(session.pollTimer);
+    clearTimeout(session.followTimer);
     clearTimeout(session.realtimeTimer);
     try {
       session.realtime?.stop();
@@ -823,6 +1010,10 @@ class Session {
     // reposts list on ticks where nothing has actually changed.
     this.postEngagementCounts = new Map();
     this.pollTimer = null;
+    this.followTimer = null;
+    // Round-robin position in the newsletter / group lists for the follow poller.
+    this.followCursor = { newsletters: 0, groups: 0 };
+    this.eventDetails = new Map(); // eventUrn -> extractEvent() result, so each event is fetched once
     this.realtime = null;
     this.realtimeTimer = null;
     this.realtimeAttempts = 0;
@@ -1033,6 +1224,214 @@ const REACTION_URN_RE = /^urn:li:fsd_reaction:\((urn:li:fsd_profile:[^,]+),[^,]+
 // different type. Every other code stays unmapped rather than guessed.
 const REACTION_CODE_EMOJI = { 0: "👍" };
 
+function _seriesToNewsletter(series, byUrn) {
+  const subscribeAction = byUrn.get(series["*subscribeAction"]);
+  return {
+    seriesUrn: series.entityUrn,
+    title: series.title ?? null,
+    description: series.description ?? null,
+    issueCount: series.issueCount ?? null,
+    authorUrn: series.author?.["*profileUrn"] ?? series.author?.companyUrn ?? null,
+    shareableLink: series.shareableLink ?? null,
+    logo: _bestImageUrl(series.logo),
+    subscribed: subscribeAction?.subscribed ?? null,
+    subscriberCount: subscribeAction?.subscriberCount ?? null,
+  };
+}
+
+/** A newsletter's own metadata + subscribe state. Verified live against a real payload. */
+function extractNewsletter(data) {
+  const included = data?.included ?? [];
+  const series = included.find((x) => x?.$type === "com.linkedin.voyager.dash.publishing.ContentSeries");
+  if (!series) return null;
+  const byUrn = new Map();
+  for (const el of included) {
+    if (el && typeof el === "object" && el.entityUrn) byUrn.set(el.entityUrn, el);
+  }
+  return _seriesToNewsletter(series, byUrn);
+}
+
+// A newsletter link's slug ends in its series id (verified live:
+// the-popcorn-report-7351057356291547136 ↔ urn:li:fsd_contentSeries:7351057356291547136).
+// The digit floor skips display-truncated links the markup also carries.
+const NEWSLETTER_LINK_RE = /linkedin\.com\/newsletters\/([^"\\/?\s]+-(\d{15,}))(?=[/"\\?])/g;
+
+/**
+ * Newsletters the account is subscribed to, out of the SDUI (RSC text)
+ * payload voyager.getMyNewsletters returns. The payload is rendered UI, not
+ * data, so only what the links carry is taken — slug + seriesUrn. Titles
+ * etc. sit in markup that isn't worth scraping; getNewsletter(slug) has them.
+ */
+function extractNewsletters(text) {
+  if (typeof text !== "string") return [];
+  const out = new Map();
+  for (const [, rawSlug, id] of text.matchAll(NEWSLETTER_LINK_RE)) {
+    if (out.has(id)) continue;
+    const slug = decodeURIComponent(rawSlug);
+    out.set(id, {
+      seriesUrn: `urn:li:fsd_contentSeries:${id}`,
+      slug,
+      shareableLink: `https://www.linkedin.com/newsletters/${rawSlug}`,
+      subscribed: true,
+    });
+  }
+  return [...out.values()];
+}
+
+/**
+ * A newsletter's issues (first-party articles) — a different Update shape
+ * than a regular feed post (no commentary/actor; title/author/link live
+ * under content.articleComponent instead). Verified live against a real payload.
+ */
+function _extractOneIssue(update, byUrn) {
+  const ac = update.content?.articleComponent;
+  if (!ac) return null;
+  const meta = update.metadata ?? {};
+  const { reactionCount, commentCount, repostCount } = _reactionAndCommentCounts(update, byUrn);
+  return {
+    articleUrn: ac.articleUrn ?? meta.shareMediaUrn ?? null,
+    providerPostUrn: meta.backendUrn ?? update.entityUrn ?? null,
+    socialDetailUrn: update["*socialDetail"] ?? null,
+    title: ac.title?.text ?? null,
+    authorName: ac.subtitle?.text ?? null,
+    url: ac.navigationContext?.actionTarget ?? null,
+    image: _bestImageUrl(ac.largeImage) ?? _bestImageUrl(ac.smallImage) ?? null,
+    reactionCount,
+    commentCount,
+    repostCount,
+  };
+}
+
+function extractNewsletterIssues(data) {
+  const included = data?.included ?? [];
+  const byUrn = new Map();
+  for (const el of included) {
+    if (el && typeof el === "object" && el.entityUrn) byUrn.set(el.entityUrn, el);
+  }
+
+  const topUrns = data?.data?.data?.feedDashSeriesUpdatesByContentSeriesUrn?.["*elements"] ?? [];
+  const out = [];
+  for (const urn of topUrns) {
+    const update = byUrn.get(urn);
+    if (!update || update.$type !== "com.linkedin.voyager.dash.feed.Update") continue;
+    const issue = _extractOneIssue(update, byUrn);
+    if (issue) out.push(issue);
+  }
+  return out;
+}
+
+/** The next `n` items of `list` from cursor[key], wrapping around; advances the cursor. */
+function _takeRoundRobin(list, cursor, key, n) {
+  if (!list.length) return [];
+  const start = cursor[key] % list.length;
+  const out = [];
+  for (let i = 0; i < Math.min(n, list.length); i++) out.push(list[(start + i) % list.length]);
+  cursor[key] = (start + out.length) % list.length;
+  return out;
+}
+
+function _byUrn(data) {
+  const byUrn = new Map();
+  for (const el of data?.included ?? []) {
+    if (el && typeof el === "object" && el.entityUrn) byUrn.set(el.entityUrn, el);
+  }
+  return byUrn;
+}
+
+function _groupSummary(group, byUrn) {
+  return {
+    groupUrn: group.entityUrn,
+    groupId: group.entityUrn?.split(":").pop() ?? null,
+    name: group.name ?? null,
+    memberCount: group.memberCount ?? null,
+    publicVisibility: group.publicVisibility ?? null,
+    logo: _vectorImageUrl((group.logoResolutionResult ?? group.logo)?.vectorImage),
+    membershipStatus: byUrn.get(group["*viewerGroupMembership"])?.status ?? null,
+  };
+}
+
+/** The account's groups + total, from voyagerGroupsDashGroups. Verified live against a real payload. */
+function extractGroups(data) {
+  const page = data?.data?.data?.groupsDashGroupsByMember;
+  const byUrn = _byUrn(data);
+  const groups = [];
+  for (const urn of page?.["*elements"] ?? []) {
+    const group = byUrn.get(urn);
+    if (group?.$type === "com.linkedin.voyager.dash.groups.Group") groups.push(_groupSummary(group, byUrn));
+  }
+  return { total: page?.paging?.total ?? null, groups };
+}
+
+/** One group's details. REST (not GraphQL) response, so the group itself is `data`. Verified live. */
+function extractGroup(data) {
+  const group = data?.data;
+  if (group?.$type !== "com.linkedin.voyager.dash.groups.Group") return null;
+  return {
+    ..._groupSummary(group, _byUrn(data)),
+    description: group.description?.text ?? null,
+    rules: group.rules ?? null,
+    postApprovalEnabled: group.postApprovalEnabled ?? null,
+    createdAt: group.createdAt ? new Date(group.createdAt).toISOString() : null,
+  };
+}
+
+/**
+ * A group's posts: the feed's Update shape inside a GraphQL envelope, so
+ * extractPosts does the work. Group feeds also carry LinkedIn promotions
+ * (urn:li:inAppPromotion:…, seen live) — dropped by keeping only posts whose
+ * urn carries a real creation time.
+ */
+function extractGroupPosts(data) {
+  const urns = data?.data?.data?.feedDashGroupsUpdatesByGroupsFeed?.["*elements"] ?? [];
+  return extractPosts({ data: { "*elements": urns }, included: data?.included }).filter((p) =>
+    _urnTimestamp(p.providerPostUrn),
+  );
+}
+
+const EVENT_URN_RE = /urn:li:fsd_professionalEvent:(\d+)/g;
+
+/**
+ * Event ids out of the account's events search (voyager.getMyEvents).
+ * ponytail: a non-empty result was never seen (captured on an account with no
+ * events), so this scans the whole payload for event urns instead of trusting
+ * a guessed field path; getEvent(id) supplies the details. Swap in a real
+ * field walk once a non-empty payload is captured.
+ */
+function extractEventIds(data) {
+  const ids = new Set();
+  for (const [, id] of JSON.stringify(data ?? null).matchAll(EVENT_URN_RE)) ids.add(id);
+  return [...ids].map((eventId) => ({ eventId, eventUrn: `urn:li:fsd_professionalEvent:${eventId}` }));
+}
+
+/** One event's details. Verified live against a real payload. */
+function extractEvent(data) {
+  const byUrn = _byUrn(data);
+  const urn = data?.data?.data?.eventsDashProfessionalEventsByEventIdentifier?.["*elements"]?.[0];
+  const ev = byUrn.get(urn);
+  if (ev?.$type !== "com.linkedin.voyager.dash.events.ProfessionalEvent") return null;
+  const eventId = ev.entityUrn.split(":").pop();
+  return {
+    eventUrn: ev.entityUrn,
+    eventId,
+    name: ev.name ?? null,
+    description: ev.description?.text ?? null,
+    startAt: ev.timeRange?.start ? new Date(ev.timeRange.start).toISOString() : null,
+    endAt: ev.timeRange?.end ? new Date(ev.timeRange.end).toISOString() : null,
+    timeZone: ev.timeZone ?? null,
+    lifecycleState: ev.lifecycleState ?? null,
+    cancelled: ev.cancelled ?? null,
+    venue: ev.venueDetails ?? null,
+    address: ev.address?.line1 ?? null,
+    externalUrl: ev.externalUrl ?? null,
+    url: `https://www.linkedin.com/events/${eventId}/`,
+    image: _bestImageUrl(ev.backgroundImage),
+    attendeeSummary: ev.socialProof?.text?.text ?? null,
+    organizerCompanyUrn: ev.organizer?.["*organizingCompanyUrn"] ?? null,
+    organizerProfileUrn: ev.organizer?.organizingProfileUrn ?? ev.organizer?.["*organizingProfileUrn"] ?? null,
+    viewerStatus: byUrn.get(ev["*viewerStatus"])?.scheduledContentViewerStatus ?? null,
+  };
+}
+
 function extractReactions(data) {
   // GraphQL envelope nests twice: { data: { data: { socialDashReactionsByReactionType: {...} } } }.
   const urns = data?.data?.data?.socialDashReactionsByReactionType?.["*elements"] ?? [];
@@ -1066,7 +1465,14 @@ function extractPosts(data) {
 
 /** Largest artifact for a VectorImage — LinkedIn stores several resolutions per image. */
 function _bestImageUrl(imageViewModel) {
-  const vi = imageViewModel?.attributes?.[0]?.detailDataUnion?.vectorImage;
+  // Post feed responses key the resolved union "detailDataUnion"; the
+  // newsletter GraphQL responses key the same shape "detailData" instead.
+  const detail = imageViewModel?.attributes?.[0];
+  return _vectorImageUrl(detail?.detailDataUnion?.vectorImage ?? detail?.detailData?.vectorImage);
+}
+
+/** Largest artifact of a bare VectorImage (group logos come as { vectorImage } with no view-model wrapper). */
+function _vectorImageUrl(vi) {
   if (!vi?.rootUrl || !vi.artifacts?.length) return null;
   const best = vi.artifacts.reduce((a, b) => ((b.width ?? 0) > (a?.width ?? 0) ? b : a), null);
   return best ? vi.rootUrl + best.fileIdentifyingUrlPathSegment : null;
@@ -1188,7 +1594,7 @@ function _extractOneUpdate(update, byUrn) {
     authorUrn,
     text,
     url: update.socialContent?.shareUrl ?? null,
-    publishedAt: Date.now(), // no reliable timestamp field in this payload; see note below
+    publishedAt: _urnTimestamp(providerPostUrn) ?? Date.now(),
     images: _extractImages(update),
     videos: _extractVideos(update),
     reactionCount,
@@ -1204,9 +1610,18 @@ function _extractOneUpdate(update, byUrn) {
     repostedPost: reshared,
   };
 }
-// Note on publishedAt: LinkedIn doesn't expose a plain timestamp field on the
-// Update; only a relative human string (e.g. actor.subDescription "3h •").
-// Same fallback as before this fix — not a regression, just not solved here.
+/**
+ * Creation time (ms) of a LinkedIn activity/ugcPost/share urn. The Update has
+ * no timestamp field (only "3h •"-style text), but these ids carry their own:
+ * the top bits are epoch ms (id >> 22). Checked live against those "2d •" /
+ * "4d •" labels. Null for anything that doesn't decode to a sane date.
+ */
+function _urnTimestamp(urn) {
+  const id = /:(\d{15,})\)?$/.exec(urn ?? "")?.[1];
+  if (!id) return null;
+  const ms = Number(BigInt(id) >> 22n);
+  return ms > Date.UTC(2003, 0, 1) && ms < Date.now() + 86_400_000 ? ms : null;
+}
 
 function shapeEvent(el, threadId) {
   if (!el || typeof el !== "object") return null;
@@ -1340,4 +1755,14 @@ module.exports = {
   extractReactions,
   extractComments,
   extractReposts,
+  extractNewsletter,
+  extractNewsletterIssues,
+  extractNewsletters,
+  extractGroups,
+  extractGroup,
+  extractGroupPosts,
+  extractEventIds,
+  extractEvent,
+  _takeRoundRobin,
+  _urnTimestamp,
 };

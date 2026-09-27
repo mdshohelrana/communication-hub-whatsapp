@@ -64,8 +64,8 @@ class VoyagerClient {
     return this._handle(res, url);
   }
 
-  async _post(path, body, extraHeaders = {}) {
-    const url = `${config.voyagerBase}${path}`;
+  async _post(pathOrUrl, body, extraHeaders = {}) {
+    const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${config.voyagerBase}${pathOrUrl}`;
     const res = await fetch(url, {
       method: "POST",
       headers: this.headers({ "content-type": "application/json; charset=UTF-8", ...extraHeaders }),
@@ -227,6 +227,121 @@ class VoyagerClient {
       throw taggedError("http", `media upload PUT failed: ${putRes.status}`);
     }
     return urn;
+  }
+
+  /**
+   * A newsletter's metadata (title, description, logo, subscriber count,
+   * whether the account is subscribed) by its public slug — the last path
+   * segment of linkedin.com/newsletters/<slug>. Captured live from a real
+   * browser request.
+   */
+  async getNewsletter(slug) {
+    const variables = `(slug:${encodeURIComponent(slug)})`;
+    return this._get(
+      `/graphql?includeWebMetadata=true&variables=${variables}&queryId=voyagerPublishingDashContentSeries.f1d00f2f3d646a8001bd4715357d56d5`,
+    );
+  }
+
+  /**
+   * A newsletter's issues (articles), newest first. Captured live from a real
+   * browser request. @param {string} seriesUrn from getNewsletter()'s
+   * `seriesUrn` field ("urn:li:fsd_contentSeries:...").
+   */
+  async getNewsletterIssues(seriesUrn, { count = 6, start = 0 } = {}) {
+    const encodedUrn = seriesUrn.replace(/:/g, "%3A");
+    const variables = `(count:${count},seriesUrn:${encodedUrn},start:${start})`;
+    return this._get(
+      `/graphql?includeWebMetadata=true&variables=${variables}&queryId=voyagerFeedDashSeriesUpdates.3085a162bc96b21ac6368def5b8dc354`,
+    );
+  }
+
+  /**
+   * One page (10, server-fixed) of the newsletters the account is subscribed
+   * to, starting at `start`. There is no Voyager call for this — LinkedIn's
+   * "Newsletters" manager page (/mynetwork/network-manager/newsletters/) is
+   * server-driven UI, and this is the SDUI pagination request that page's own
+   * infinite scroll sends, verified live. Returns the raw RSC text payload;
+   * see extractNewsletters.
+   */
+  async getMyNewsletters({ start = 0 } = {}) {
+    const pagerId = "com.linkedin.sdui.pagers.mynetwork.subscribedNewsletters";
+    const requestedArguments = {
+      $type: "proto.sdui.actions.requests.RequestedArguments",
+      requestedStateKeys: [],
+      payload: { startIndex: start },
+      requestMetadata: { $type: "proto.sdui.common.RequestMetadata" },
+    };
+    return this._post(`https://www.linkedin.com/flagship-web/rsc-action/actions/pagination?sduiid=${pagerId}`, {
+      pagerId,
+      clientArguments: {
+        ...requestedArguments,
+        states: [],
+        screenId: "com.linkedin.sdui.flagshipnav.mynetwork.SubscribedNewslettersList",
+        knownTemplateIds: [],
+      },
+      paginationRequest: {
+        $type: "proto.sdui.actions.requests.PaginationRequest",
+        pagerId,
+        trigger: {
+          $case: "itemDistanceTrigger",
+          itemDistanceTrigger: { $type: "proto.sdui.actions.requests.ItemDistanceTrigger", preloadDistance: 3, preloadLength: 250 },
+        },
+        retryCount: 2,
+        requestedArguments,
+      },
+    });
+  }
+
+  /**
+   * Groups the account belongs to (member, manager or owner), with their
+   * total in paging. Captured live from linkedin.com/groups/.
+   * @param {string} profileUrn the account's own "urn:li:fsd_profile:..."
+   */
+  async getMyGroups(profileUrn, { count = 10, start = 0 } = {}) {
+    const encodedUrn = normalizeMemberUrn(profileUrn).replace(/:/g, "%3A");
+    const variables = `(start:${start},count:${count},membershipStatuses:List(MEMBER,MANAGER,OWNER),profileUrn:${encodedUrn})`;
+    return this._get(
+      `/graphql?includeWebMetadata=true&variables=${variables}&queryId=voyagerGroupsDashGroups.7d3258ae42ab3a58a4233e2cbe4ad13e`,
+    );
+  }
+
+  /** A group's details by numeric id. Captured live from a group page (linkedin.com/groups/<id>/). */
+  async getGroup(groupId) {
+    return this._get(
+      `/voyagerGroupsDashGroups/urn%3Ali%3Afsd_group%3A${encodeURIComponent(groupId)}` +
+        `?decorationId=com.linkedin.voyager.dash.deco.groups.GroupDetailPage-43&isGroupEntityPage=true`,
+    );
+  }
+
+  /** A group's posts, same Update shape as the feed. Captured live from a group page. */
+  async getGroupPosts(groupId, { count = 10, start = 0 } = {}) {
+    const variables = `(start:${start},count:${count},groupId:${encodeURIComponent(groupId)})`;
+    return this._get(
+      `/graphql?includeWebMetadata=true&variables=${variables}&queryId=voyagerFeedDashGroupsUpdates.42b722995f2477fa5a9e6797dbd28281`,
+    );
+  }
+
+  /**
+   * The account's events (the sidebar "Events" page, which is an events-only
+   * search scoped to MYNETWORK_CURATION_HUB). The request is captured live,
+   * but the account it was captured on had no events, so the result shape
+   * wasn't seen — see extractEventIds.
+   */
+  async getMyEvents({ count = 10, start = 0 } = {}) {
+    const variables =
+      `(start:${start},count:${count},query:(queryParameters:List((key:resultType,value:List(EVENTS))),` +
+      `flagshipSearchIntent:MYNETWORK_CURATION_HUB))`;
+    return this._get(
+      `/graphql?includeWebMetadata=true&variables=${variables}&queryId=voyagerSearchDashClusters.e438ab99259203e9c1cd3f358e217282`,
+    );
+  }
+
+  /** An event's details by numeric id (linkedin.com/events/<id>/). Captured live from an event page. */
+  async getEvent(eventId) {
+    const variables = `(eventIdentifier:${encodeURIComponent(eventId)},includeComments:false,includeCommentsFirstReply:false)`;
+    return this._get(
+      `/graphql?includeWebMetadata=true&variables=${variables}&queryId=voyagerEventsDashProfessionalEvents.210672c5faddd345ead9663d93cd2241`,
+    );
   }
 
   async markRead(threadId) {
