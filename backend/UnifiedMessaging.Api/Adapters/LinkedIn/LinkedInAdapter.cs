@@ -171,6 +171,8 @@ public class LinkedInAdapter(LinkedInConnectorClient connector, ILogger<LinkedIn
             Attachments = attachments,
             Direction = fromMe ? MessageDirection.Outbound : MessageDirection.Inbound,
             Timestamp = timestamp,
+            Subject = GetString(raw, "subject"),
+            IsInMail = raw.TryGetProperty("isInMail", out var im) && im.ValueKind == JsonValueKind.True,
             RawJson = raw.GetRawText(),
         };
     }

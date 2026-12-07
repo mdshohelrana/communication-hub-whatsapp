@@ -93,7 +93,7 @@
   .acct-main .idline { font-size: 11px; opacity: .55; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* ---- concurrent open-account panels (the multi-user-at-once view) ---- */
-  #waOpenPanels, #liOpenPanels { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+  #waOpenPanels, #liOpenPanels, #ttOpenPanels { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
   .acct-panel { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; }
   .acct-panel .head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   .acct-panel .head b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -108,6 +108,7 @@
 <div class="tabbar">
   <button class="tab-btn active" data-tab="wa">WhatsApp</button>
   <button class="tab-btn" data-tab="li">LinkedIn</button>
+  <button class="tab-btn" data-tab="tt">TikTok</button>
 </div>
 
 <!-- ================================================================= -->
@@ -324,6 +325,107 @@
   </div>
 </section>
 
+<!-- ================================================================= -->
+<!-- TIKTOK TAB                                                         -->
+<!-- ================================================================= -->
+<section id="tab-tt" class="tab-panel" hidden>
+  <div class="grid">
+
+    <section class="col">
+      <h2>TikTok accounts — open several to run them side by side</h2>
+      <div class="hint" style="margin-bottom:8px">
+        Two halves per account: <b>OAuth</b> (official — profile, videos, publishing) and
+        <b>DM session</b> (unofficial web cookie — text DMs; can get the account restricted).
+      </div>
+
+      <fieldset>
+        <legend>New / existing account</legend>
+        <div class="row">
+          <div><label>Display name</label><input id="ttNewName" value="TT test account" /></div>
+          <div><label>Password (min 6)</label><input id="ttNewPass" type="password" value="test-pass" /></div>
+          <button id="ttCreateBtn">+ Create</button>
+        </div>
+        <div class="hint">Already have an account id? Paste it + its password:</div>
+        <div class="row">
+          <div><input id="ttExistingId" placeholder="uuid" /></div>
+          <div><input id="ttExistingPass" type="password" placeholder="password" /></div>
+          <button id="ttUseExistingBtn" class="secondary">Use existing</button>
+        </div>
+        <div class="btns" style="margin-top:6px">
+          <button id="ttRefreshStatusesBtn" class="secondary tiny">refresh all statuses</button>
+        </div>
+        <ul class="acct-list" id="ttAccountList"></ul>
+        <div class="hint" id="ttEmptyHint">No TikTok test accounts yet — create one above.</div>
+      </fieldset>
+
+      <div class="hint">Click <b>open</b> on any account above — each opened account runs its own live
+        connect / send / messages panel, independently and at the same time.</div>
+      <div id="ttOpenPanels"></div>
+    </section>
+
+    <section class="col">
+      <h2>TikTok advanced tools (one account at a time)</h2>
+
+      <fieldset>
+        <legend>Target account</legend>
+        <select id="ttAdvSelect"><option value="">— pick an account —</option></select>
+      </fieldset>
+
+      <fieldset id="ttApiFs" class="disabled-overlay">
+        <legend>Client API</legend>
+        <h3>Webhook subscription</h3>
+        <div class="row">
+          <div><label>Callback URL (try webhook.site)</label><input id="ttCbUrl" placeholder="https://webhook.site/xxxx" /></div>
+          <button id="ttSubBtn">Create</button>
+        </div>
+        <dl class="kv" id="ttSubInfo" hidden>
+          <dt>Subscription</dt><dd><code id="ttSubId"></code></dd>
+          <dt>Signing secret</dt><dd><code id="ttSubSecret"></code> <span class="hint">(shown once)</span></dd>
+        </dl>
+        <h3>Endpoints — click to load into the playground →</h3>
+        <div id="ttEndpoints"></div>
+      </fieldset>
+
+      <fieldset id="ttConvoFs" class="disabled-overlay">
+        <legend>Conversations (inbox)</legend>
+        <button id="ttRefreshConvos" class="secondary tiny">refresh</button>
+        <ul id="ttConvos" style="list-style:none;padding:0;margin:8px 0 0;max-height:200px;overflow:auto"></ul>
+      </fieldset>
+
+      <fieldset>
+        <legend>Request playground</legend>
+        <div class="row">
+          <div style="flex:0 0 110px"><label>Method</label>
+            <select id="ttReqMethod"><option>GET</option><option>POST</option><option>DELETE</option></select>
+          </div>
+          <div style="flex:1"><label>Path</label><input id="ttPath" value="/api/accounts" /></div>
+        </div>
+        <label>Body (JSON — POST only)</label>
+        <textarea id="ttReqBody">{
+  "chatId": "some_username",
+  "text": "hello from the unified API"
+}</textarea>
+        <div class="btns">
+          <button id="ttSendReqBtn">Send request</button>
+          <button id="ttClearHistBtn" class="secondary tiny">Clear history</button>
+        </div>
+        <div class="resp-meta" id="ttRespMeta">—</div>
+        <pre id="ttRespBody">(no request yet)</pre>
+      </fieldset>
+
+      <fieldset>
+        <legend>History</legend>
+        <div id="ttHistory" class="hint">No calls yet.</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Log</legend>
+        <div class="logbox" id="ttLog"></div>
+      </fieldset>
+    </section>
+  </div>
+</section>
+
 <script>
 const $ = s => document.querySelector(s);
 const BASE = location.origin;
@@ -339,6 +441,17 @@ const statusClass = s => "pill " + (s || "unknown").replace(/ /g, ".");
 const DEV_CLIENT_API_KEY = "umk_d967f138563cb334eabdfb428d8e9ec5b554a10a24443b76";
 if (!localStorage.getItem("um_api_key")) localStorage.setItem("um_api_key", DEV_CLIENT_API_KEY);
 const apiKeyHeader = () => ({ "X-Api-Key": localStorage.getItem("um_api_key") });
+
+// ---------- proxy suggestions (this browser only — never in the repo) ----------
+const proxyDatalist = document.body.appendChild(Object.assign(document.createElement("datalist"), { id: "proxySuggestions" }));
+function loadProxies() { try { return JSON.parse(localStorage.getItem("proxy_suggestions")) || []; } catch { return []; } }
+function renderProxies() { proxyDatalist.innerHTML = loadProxies().map(p => `<option value="${esc(p)}"></option>`).join(""); }
+function rememberProxy(url) {
+  if (!url) return;
+  try { localStorage.setItem("proxy_suggestions", JSON.stringify([url, ...loadProxies().filter(p => p !== url)].slice(0, 10))); } catch {}
+  renderProxies();
+}
+renderProxies();
 
 // ---------- tabs ----------
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -356,7 +469,7 @@ async function callApi(path, password, opts = {}) {
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!res.ok) throw new Error(typeof data === "string" ? data : JSON.stringify(data));
+  if (!res.ok) throw Object.assign(new Error(typeof data === "string" ? data : JSON.stringify(data)), { status: res.status });
   return data;
 }
 
@@ -439,7 +552,7 @@ function makeController(p, hooks) {
     async refreshAllStatuses() {
       for (const a of store.list()) {
         try { store.upsert({ id: a.id, status: (await callApi(`/api/accounts/${a.id}`, a.password)).status }); }
-        catch { store.upsert({ id: a.id, status: "unknown" }); }
+        catch (e) { e.status === 404 ? this.forget(a.id) : store.upsert({ id: a.id, status: "unknown" }); }
       }
       this.renderAccountList();
     },
@@ -503,6 +616,7 @@ function makeController(p, hooks) {
         this.setPanelStatus(id, acc.status);
         await hooks.refreshConnect(this, id, acc);
       } catch (e) {
+        if (e.status === 404) return this.forget(id); // account no longer exists on the server (e.g. DB was reset)
         this.setPanelStatus(id, "unknown");
         this.log(`[${a.displayName || id.slice(0, 8)}] refresh error: ${e.message}`);
       }
@@ -776,7 +890,7 @@ const LI = makeController("li", {
         <input data-role="li-user" placeholder="email" />
         <input data-role="li-pass" type="password" placeholder="password" />
       </div>
-      <input data-role="li-proxy" placeholder="proxy URL (blank only for a managed proxy pool)" />
+      <input data-role="li-proxy" list="proxySuggestions" autocomplete="off" placeholder="proxy URL (blank only for a managed proxy pool)" />
       <label style="display:flex;gap:6px;align-items:center;margin:2px 0 8px">
         <input type="checkbox" data-role="li-consent" style="width:auto;margin:0"> I understand the account-restriction risk
       </label>
@@ -843,7 +957,7 @@ const LI = makeController("li", {
         if (!body.username || !body.password) { ctl.log("email and password are both required"); return; }
       }
       const proxyUrl = el.querySelector('[data-role="li-proxy"]').value.trim();
-      if (proxyUrl) body.proxyUrl = proxyUrl;
+      if (proxyUrl) { body.proxyUrl = proxyUrl; rememberProxy(proxyUrl); }
       btn.disabled = true;
       const prevLabel = btn.textContent;
       btn.textContent = method === "password" ? "Logging in…" : "Connecting…";
@@ -903,13 +1017,24 @@ const LI = makeController("li", {
       { m: "GET",  p: `/api/accounts/${eid}/groups`, desc: "Groups this account is in — { total, groups }, ?take=10&start=0" },
       { m: "GET",  p: `/api/accounts/${eid}/groups/1234567`, desc: "A group's details — edit the id (the number in linkedin.com/groups/<id>/)" },
       { m: "GET",  p: `/api/accounts/${eid}/groups/1234567/posts`, desc: "That group's posts, same shape as /feed" },
-      { m: "GET",  p: `/api/accounts/${eid}/followed-items?kind=newsletter_issue`, desc: "What the follow poller stored — kind: newsletter | newsletter_issue | group | event (omit for all)" },
+      { m: "GET",  p: `/api/accounts/${eid}/followed-items?kind=newsletter_issue`, desc: "What the follow poller stored — kind: newsletter | newsletter_issue | group | event | invitation (omit for all)" },
       { m: "GET",  p: `/api/accounts/${eid}/events`, desc: "This account's events (ids only) — use /events/{id} for details" },
       { m: "GET",  p: `/api/accounts/${eid}/events/1234567890123456789`, desc: "An event's details — edit the id (the number in linkedin.com/events/<id>/)" },
       { m: "POST", p: `/api/accounts/${eid}/posts/react`, desc: "React to a post",
         body: { postUrn: "urn:li:activity:123", reactionType: "LIKE" } },
       { m: "POST", p: `/api/accounts/${eid}/posts/comment`, desc: "Comment on a post",
         body: { postUrn: "urn:li:activity:123", text: "Great post!" } },
+      { m: "GET",  p: `/api/accounts/${eid}/linkedin/profiles/some-public-id`, desc: "Profile lookup: connected? premium? openProfile? — edit the public id, /in/ URL or profile URN" },
+      { m: "POST", p: `/api/accounts/${eid}/invitations`, desc: "Connection request with a note (≤ 300 chars) — recipient: public id, /in/ URL or profile URN",
+        body: { recipient: "some-public-id", note: "Hi, enjoyed your post on X — would love to connect." } },
+      { m: "GET",  p: `/api/accounts/${eid}/invitations?count=20`, desc: "Pending connection requests received, with note + sharedSecret" },
+      { m: "POST", p: `/api/accounts/${eid}/invitations/INVITATION_ID/accept`, desc: "Accept a request — edit the id, sharedSecret from the list above",
+        body: { sharedSecret: "SHARED_SECRET" } },
+      { m: "POST", p: `/api/accounts/${eid}/invitations/INVITATION_ID/ignore`, desc: "Ignore a request — edit the id, sharedSecret from the list above",
+        body: { sharedSecret: "SHARED_SECRET" } },
+      { m: "POST", p: `/api/accounts/${eid}/inmail`, desc: "InMail / Open Profile message (free to Open Profiles, a credit otherwise)",
+        body: { recipient: "some-public-id", subject: "Quick question", text: "Hi — open to a short chat?" } },
+      { m: "GET",  p: `/api/accounts/${eid}/followed-items?kind=invitation`, desc: "Requests the poller stored (webhook: invitation.received)" },
       { m: "GET",  p: `/api/accounts/${eid}/notifications`, desc: "Notifications synced in by the poller" },
       { m: "GET",  p: `/api/accounts/${eid}/linkedin/debug/screenshots`, desc: "Login-failure screenshot filenames" },
     ];
@@ -992,15 +1117,131 @@ $("#liLoadShotBtn").onclick = async () => {
   } catch (e) { LI.log("screenshot: " + e.message); }
 };
 
+// ================================================================
+// TikTok controller
+// ================================================================
+const TT = makeController("tt", {
+  sendToPlaceholder: "recipient username",
+  renderConnect(a) {
+    return `
+      <select data-role="tt-method">
+        <option value="browser">Real login — opens a TikTok window (Google / QR / phone)</option>
+        <option value="oauth">Official OAuth (profile, videos, publishing)</option>
+        <option value="sessionid">DM session — sessionid cookie</option>
+        <option value="cookieHeader">DM session — full cookie header</option>
+      </select>
+      <input data-role="tt-sessionid" placeholder="sessionid (DevTools → Cookies on tiktok.com)" hidden />
+      <textarea data-role="tt-cookieHeader" style="min-height:50px" placeholder="sessionid=...; tt_csrf_token=...; ..." hidden></textarea>
+      <input data-role="tt-proxy" list="proxySuggestions" autocomplete="off" placeholder="proxy URL (optional, DM session only)" hidden />
+      <div class="btns">
+        <button class="tiny" data-action="tt-connect">Connect</button>
+        <button class="tiny secondary" data-action="tt-logout">Log out</button>
+      </div>
+      <div class="hint" data-role="tt-oauthLink"></div>`;
+  },
+  onChange(ctl, id, target) {
+    if (target.dataset.role !== "tt-method") return;
+    const el = ctl.panelEl(id), m = target.value;
+    el.querySelector('[data-role="tt-sessionid"]').hidden = m !== "sessionid";
+    el.querySelector('[data-role="tt-cookieHeader"]').hidden = m !== "cookieHeader";
+    el.querySelector('[data-role="tt-proxy"]').hidden = m !== "sessionid" && m !== "cookieHeader";
+  },
+  async refreshConnect() {},
+  async onAction(ctl, id, action, btn) {
+    const a = ctl.store.get(id), el = ctl.panelEl(id);
+    if (action === "tt-connect") {
+      const m = el.querySelector('[data-role="tt-method"]').value;
+      const body = m === "browser" ? { login: "browser" } : {};
+      if (m === "sessionid") body.sessionid = el.querySelector('[data-role="tt-sessionid"]').value.trim();
+      if (m === "cookieHeader") body.cookieHeader = el.querySelector('[data-role="tt-cookieHeader"]').value.trim();
+      const isCookie = m === "sessionid" || m === "cookieHeader";
+      if (isCookie && !body.sessionid && !body.cookieHeader) { ctl.log("paste the cookie first"); return; }
+      const proxyUrl = el.querySelector('[data-role="tt-proxy"]').value.trim();
+      if (isCookie && proxyUrl) { body.proxyUrl = proxyUrl; rememberProxy(proxyUrl); }
+      if (m === "browser") ctl.log(`[${a.displayName}] a TikTok window is opening — sign in there (5 min limit)`);
+      btn.disabled = true;
+      try {
+        const r = await callApi(`/api/accounts/${id}/connect`, a.password, { method: "POST", body: JSON.stringify(body) });
+        const link = el.querySelector('[data-role="tt-oauthLink"]');
+        if (r.redirectUrl) {
+          link.innerHTML = `<a href="${esc(r.redirectUrl)}" target="_blank" rel="noopener">Open TikTok to approve →</a>`;
+          window.open(r.redirectUrl, "_blank", "noopener");
+        } else link.textContent = "";
+        ctl.setPanelStatus(id, r.status);
+        ctl.store.upsert({ id, status: r.status });
+        ctl.log(`[${a.displayName}] connect (${m}): ${r.status}`);
+      } catch (e) { ctl.log(`[${a.displayName}] connect failed: ${e.message}`); }
+      finally { btn.disabled = false; }
+    } else if (action === "tt-logout") {
+      try { await callApi(`/api/accounts/${id}/logout`, a.password, { method: "POST" }); ctl.log(`[${a.displayName}] logged out`); }
+      catch (e) { ctl.log(`[${a.displayName}] logout: ${e.message}`); }
+      ctl.setPanelStatus(id, "disconnected");
+      ctl.store.upsert({ id, status: "disconnected" });
+    }
+  },
+  renderEndpoints(ctl, id) {
+    const eid = id ?? "{accountId}";
+    const eps = [
+      { m: "GET",  p: `/api/accounts/${eid}`, desc: "Account + connection status" },
+      { m: "GET",  p: `/api/accounts/${eid}/connect`, desc: "Current connect status (OAuth + DM halves)" },
+      { m: "GET",  p: `/api/accounts/${eid}/messages`, desc: "Recent DMs" },
+      { m: "POST", p: `/api/accounts/${eid}/messages`, desc: "Send a text DM (chatId = username)",
+        body: { chatId: "some_username", text: "hello from the unified API" } },
+      { m: "GET",  p: `/api/accounts/${eid}/conversations`, desc: "Inbox — one row per DM thread" },
+      { m: "GET",  p: `/api/accounts/${eid}/webhooks`, desc: "List webhook subscriptions" },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/profile`, desc: "Profile (OAuth)" },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/videos?count=20`, desc: "Own videos (OAuth), ?cursor= for more" },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/creator-info`, desc: "Allowed privacy levels — check before publishing" },
+      { m: "POST", p: `/api/accounts/${eid}/tiktok/videos`, desc: "Publish a video from a URL on a verified domain",
+        body: { videoUrl: "https://your-verified-domain.com/clip.mp4", title: "test", privacyLevel: "SELF_ONLY" } },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/videos/publish/PUBLISH_ID`, desc: "Publish status — edit the publish_id" },
+    ];
+    $("#ttEndpoints").innerHTML = "";
+    for (const ep of eps) {
+      const div = document.createElement("div");
+      div.className = "ep";
+      div.innerHTML = `<span class="verb ${ep.m}">${ep.m}</span><span class="path" title="${ep.p}">${ep.p}</span>`;
+      div.onclick = () => {
+        $("#ttReqMethod").value = ep.m; $("#ttPath").value = ep.p;
+        if (ep.body) $("#ttReqBody").value = JSON.stringify(ep.body, null, 2);
+        ctl.log(`loaded ${ep.m} ${ep.p} — ${ep.desc}`);
+      };
+      $("#ttEndpoints").appendChild(div);
+    }
+  },
+});
+
+$("#ttCreateBtn").onclick = async () => {
+  const password = $("#ttNewPass").value;
+  if ((password || "").length < 6) { TT.log("password must be at least 6 characters"); return; }
+  try {
+    const a = await callApi("/api/accounts", null, { method: "POST", body: JSON.stringify({ provider: "tiktok", password, displayName: $("#ttNewName").value }) });
+    TT.store.upsert({ id: a.id, password, displayName: $("#ttNewName").value, status: a.status, provider: "tiktok" });
+    TT.renderAccountList();
+    TT.openPanel(a.id);
+    TT.log("account created " + a.id);
+  } catch (e) { TT.log("create failed: " + e.message); }
+};
+$("#ttUseExistingBtn").onclick = async () => {
+  const id = $("#ttExistingId").value.trim(), password = $("#ttExistingPass").value;
+  if (!id || !password) { TT.log("enter both the account id and its password"); return; }
+  try {
+    const a = await callApi(`/api/accounts/${id}`, password);
+    TT.store.upsert({ id, password, displayName: a.displayName || id.slice(0, 8), status: a.status, provider: "tiktok" });
+    TT.renderAccountList();
+    TT.openPanel(id);
+    TT.log("using existing account " + id + " (" + a.status + ")");
+  } catch (e) { TT.log("could not use account: " + e.message); }
+};
+
 // ---------- boot ----------
-WA.renderAccountList();
-LI.renderAccountList();
-WA.renderHistory();
-LI.renderHistory();
-WA.hooks.renderEndpoints(WA, null);
-LI.hooks.renderEndpoints(LI, null);
-if (WA.advId) WA.setAdvAccount(WA.advId);
-if (LI.advId) LI.setAdvAccount(LI.advId);
+for (const c of [WA, LI, TT]) {
+  c.refreshAllStatuses(); // also drops accounts the server no longer has
+  c.renderAccountList();
+  c.renderHistory();
+  c.hooks.renderEndpoints(c, null);
+  if (c.advId) c.setAdvAccount(c.advId);
+}
 </script>
 </body>
 </html>

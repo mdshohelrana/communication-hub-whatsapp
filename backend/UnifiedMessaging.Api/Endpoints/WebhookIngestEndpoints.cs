@@ -229,7 +229,7 @@ public static class WebhookIngestEndpoints
             if (!payload.TryGetProperty("accountId", out var accEl) ||
                 !Guid.TryParse(accEl.GetString(), out var accountId) ||
                 Str(payload, "kind") is not { } kind ||
-                kind is not ("newsletter" or "newsletter_issue" or "group" or "event") ||
+                kind is not ("newsletter" or "newsletter_issue" or "group" or "event" or "invitation") ||
                 !payload.TryGetProperty("items", out var itemsEl) || itemsEl.ValueKind != JsonValueKind.Array)
             {
                 return Results.Ok(new { ignored = true });

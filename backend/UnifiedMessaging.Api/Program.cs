@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using UnifiedMessaging.Api.Adapters;
 using UnifiedMessaging.Api.Adapters.LinkedIn;
+using UnifiedMessaging.Api.Adapters.TikTok;
 using UnifiedMessaging.Api.Adapters.WhatsApp;
 using UnifiedMessaging.Api.Data;
 using UnifiedMessaging.Api.Endpoints;
@@ -15,7 +16,8 @@ var connectionString = builder.Configuration.GetConnectionString("Postgres")
     ?? "Host=localhost;Port=5432;Database=unified_messaging;Username=unified;Password=unified";
 var connectorBaseUrl = builder.Configuration["WhatsAppConnector:BaseUrl"] ?? "http://localhost:3001";
 var linkedInConnectorBaseUrl = builder.Configuration["LinkedInConnector:BaseUrl"] ?? "http://localhost:3002";
-var connectorSecret = builder.Configuration["Connector:SharedSecret"] ?? "dev-connector-secret";
+var tikTokConnectorBaseUrl = builder.Configuration["TikTokConnector:BaseUrl"] ?? "http://localhost:3003";
+var connectorSecret =builder.Configuration["Connector:SharedSecret"] ?? "dev-connector-secret";
 var adminSecret = builder.Configuration["Admin:SharedSecret"] ?? "dev-admin-secret";
 
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -47,6 +49,16 @@ builder.Services.AddHttpClient<LinkedInConnectorClient>(c =>
     c.Timeout = TimeSpan.FromSeconds(120);
 });
 builder.Services.AddScoped<IMessagingProviderAdapter, LinkedInAdapter>();
+
+builder.Services.AddHttpClient<TikTokConnectorClient>(c =>
+{
+    c.BaseAddress = new Uri(tikTokConnectorBaseUrl);
+    c.DefaultRequestHeaders.Add("X-Connector-Secret", connectorSecret);
+    // A cookie /connect launches Chromium and loads tiktok.com/messages before answering;
+    // a DM send waits out the per-account send gap.
+    c.Timeout = TimeSpan.FromSeconds(120);
+});
+builder.Services.AddScoped<IMessagingProviderAdapter, TikTokAdapter>();
 // Later: builder.Services.AddScoped<IMessagingProviderAdapter, TelegramAdapter>(); etc.
 builder.Services.AddScoped<ProviderResolver>();
 builder.Services.AddScoped<UnifiedMessaging.Api.Data.ConversationService>();
@@ -67,6 +79,15 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
+
+    // The dev console (wwwroot/index.html) ships a fixed API key; make sure a fresh DB knows it.
+    const string devConsoleKey = "umk_d967f138563cb334eabdfb428d8e9ec5b554a10a24443b76";
+    var devHash = UnifiedMessaging.Api.Auth.ClientAuth.Hash(devConsoleKey);
+    if (app.Environment.IsDevelopment() && !await db.Clients.AnyAsync(c => c.ApiKeyHash == devHash))
+    {
+        db.Clients.Add(new UnifiedMessaging.Api.Models.Client { Name = "dev console", ApiKeyHash = devHash });
+        await db.SaveChangesAsync();
+    }
 }
 
 app.UseDefaultFiles();
@@ -111,8 +132,10 @@ app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
 
 app.MapClientEndpoints();
 app.MapAccountEndpoints();
+app.MapLinkedInOutreachEndpoints();
 app.MapConnectorEndpoints();
 app.MapSubscriptionEndpoints();
+app.MapTikTokEndpoints();
 app.MapHub<AccountHub>("/hubs/accounts");
 
 app.Run();

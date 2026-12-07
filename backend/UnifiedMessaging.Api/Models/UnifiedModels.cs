@@ -123,6 +123,12 @@ public class UnifiedMessage
     public string? PollName { get; set; }
     public List<string> PollOptions { get; set; } = new();
 
+    // ---- LinkedIn InMail / Open Profile ----
+    /// <summary>Message subject (LinkedIn InMail / Open Profile messages carry one).</summary>
+    public string? Subject { get; set; }
+    /// <summary>True for a LinkedIn InMail (incl. Open Profile, sponsored, InMail replies).</summary>
+    public bool IsInMail { get; set; }
+
     /// <summary>Untouched provider payload, kept for debugging / replay.</summary>
     public string? RawJson { get; set; }
 }

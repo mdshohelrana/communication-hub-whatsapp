@@ -421,6 +421,9 @@ namespace UnifiedMessaging.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("IsInMail")
+                        .HasColumnType("boolean");
+
                     b.PrimitiveCollection<List<string>>("Mentions")
                         .IsRequired()
                         .HasColumnType("text[]");
@@ -453,6 +456,9 @@ namespace UnifiedMessaging.Api.Data.Migrations
 
                     b.Property<string>("SenderId")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Subject")
                         .HasColumnType("text");
 
                     b.Property<string>("Text")

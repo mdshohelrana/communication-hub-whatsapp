@@ -51,7 +51,8 @@ way — see the LinkedIn section below.
 | `backend/UnifiedMessaging.Api.Tests` | xUnit — Baileys payload normalization, webhook signing |
 | `whatsapp-connector/` | Node + Baileys connector service |
 | `linkedin-connector/` | Node + Voyager connector service (LinkedIn, unofficial — see `LINKEDIN_PLAN.md`) |
-| `docker-compose.yml` | The whole stack: PostgreSQL 17, backend, both connectors |
+| `tiktok-connector/` | Node connector service (TikTok: official OAuth API + unofficial DM session — see its README) |
+| `docker-compose.yml` | The whole stack: PostgreSQL 17, backend, all three connectors |
 | `requests.http` | End-to-end request walkthrough |
 
 ---
@@ -61,7 +62,7 @@ way — see the LinkedIn section below.
 ### Option A — Docker (everything, one command)
 
 ```bash
-docker compose up --build   # postgres :5432, backend :5080, whatsapp :3001, linkedin :3002
+docker compose up --build   # postgres :5432, backend :5080, whatsapp :3001, linkedin :3002, tiktok :3003
 open http://localhost:5080
 ```
 
@@ -182,10 +183,10 @@ Event types: `message.received`, `message.sent`, `message.reaction_added`,
 `account.connected`, `account.needs_reauth`, `post.received`,
 `post.comment_added`, `post.reaction_added`, `post.reposted`,
 `newsletter.subscribed`, `newsletter.issue_published`, `linkedin_group.joined`,
-`linkedin_group.post_created`, `event.added` (LinkedIn-only — see below).
+`linkedin_group.post_created`, `event.added`, `invitation.received` (LinkedIn-only — see below).
 
 `message.*` payloads carry `replyTo { messageId, text, senderId }`, `mentions[]`,
-and `poll { name, options }` when present.
+`poll { name, options }` when present, and for LinkedIn `subject` + `isInMail`.
 
 Reactions carry `data: { chatId, targetMessageId, emoji, onYourMessage, reactedBy, reactedByMe }`
 and are **not** stored as messages — they're delivered as events only.
@@ -301,6 +302,7 @@ model, dispatcher, retry and signing are provider-agnostic.
 | Telegram | Official Bot API, real webhooks | Easy |
 | Gmail / Outlook | OAuth2 | Easy |
 | LinkedIn | Unofficial, browser session | Hard (same fragility as WhatsApp) — **implemented**, see below |
+| TikTok | Official OAuth (profile, videos, publish) + unofficial browser session (DMs) | **implemented** — see [`tiktok-connector/README.md`](tiktok-connector/README.md) |
 
 ### LinkedIn (second channel — unofficial)
 
@@ -363,6 +365,28 @@ GraphQL gateway (`/voyager/api/graphql?variables=(...)&queryId=...`), not the
 older REST.li finder shape the rest of this connector uses — reverse-engineered
 live from real browser requests, since guessing at the shape reliably 400s.
 
+### TikTok (third channel — official API + unofficial DMs)
+
+```bash
+make tiktok-connector   # :3003 — set TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET for the OAuth half
+
+POST /api/accounts               { "provider": "tiktok", "password": "..." }
+POST /api/accounts/{id}/connect  {}                       # -> { redirectUrl }: user approves, status -> connected
+POST /api/accounts/{id}/connect  { "sessionid": "..." }   # DM half (cookie from a logged-in tiktok.com tab)
+POST /api/accounts/{id}/messages { "chatId": "<username>", "text": "..." }
+```
+
+| Endpoint (OAuth half) | Returns |
+|---|---|
+| `GET /api/accounts/{id}/tiktok/profile` | open_id, display name, avatar |
+| `GET /api/accounts/{id}/tiktok/videos?cursor=&count=` | own videos + view/like/comment/share counts |
+| `GET /api/accounts/{id}/tiktok/creator-info` | privacy levels the creator allows |
+| `POST /api/accounts/{id}/tiktok/videos` | `{ videoUrl, title, privacyLevel }` → `{ publish_id }` |
+| `GET /api/accounts/{id}/tiktok/videos/publish/{publishId}` | publish status |
+
+Inbound DMs arrive as the usual `message.received` webhook. DMs are text-only,
+and the DM half is unofficial (ToS risk, untested DOM selectors).
+
 ### Post webhooks (new posts, comments, reactions, reposts)
 
 LinkedIn has no push API for any of this — same limitation Unipile's own docs
@@ -386,6 +410,28 @@ Store-then-notify, same as every other event in this system — the database
 row is committed before the webhook fires, so a failed delivery never loses
 the underlying data (it's already in Postgres, retryable via the normal
 `GET /api/webhooks/{subscriptionId}/deliveries` inspection).
+
+### Outreach: connection notes, InMail, Open Profile
+
+`recipient` takes a profile urn, an `ACoAA…` id, a `linkedin.com/in/…` URL or a public id.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/accounts/{id}/linkedin/profiles/{recipient}` | name, headline, `connected`, `premium`, `openProfile` (null = LinkedIn didn't say) |
+| `POST /api/accounts/{id}/invitations` | `{ recipient, note? }` connection request; note ≤ 300 chars, `invite` cap |
+| `GET /api/accounts/{id}/invitations` | pending requests received: `note`, sender, `sharedSecret` |
+| `POST /api/accounts/{id}/invitations/{invitationId}/accept` \| `/ignore` | `{ sharedSecret }` |
+| `POST /api/accounts/{id}/inmail` | `{ recipient, subject?, text }` InMail; free for Open Profile members, a credit otherwise; stored + `message.sent` |
+
+Received requests are also polled (`INVITE_POLL_INTERVAL_MS`, default 15 min) and
+stored as followed items (`GET /followed-items?kind=invitation`); a new one fires
+`invitation.received` with the note in `data.details.note`. The first list is
+backlog, stored without webhooks. Inbound InMails arrive as normal
+`message.received` with `isInMail: true` and `subject`.
+
+⚠️ Unlike the post/comment endpoints, these Voyager calls follow the
+open-source `linkedin-api` client and **haven't been checked against a live
+account yet**. Open Profile detection is best-effort.
 
 ### Newsletters, groups and events
 
@@ -417,6 +463,7 @@ only notifies if it was published after that. Stored items:
 | `ConnectionStrings__Postgres` | `Host=localhost;Port=5432;Database=unified_messaging;Username=unified;Password=unified` |
 | `WhatsAppConnector__BaseUrl` | `http://localhost:3001` |
 | `LinkedInConnector__BaseUrl` | `http://localhost:3002` |
+| `TikTokConnector__BaseUrl` | `http://localhost:3003` |
 | `Connector__SharedSecret` | `dev-connector-secret` |
 | `Admin__SharedSecret` | `dev-admin-secret` — gates `POST /api/clients` (client/API-key creation) |
 

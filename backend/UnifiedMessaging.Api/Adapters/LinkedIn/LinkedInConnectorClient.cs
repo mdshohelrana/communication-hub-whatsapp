@@ -278,7 +278,46 @@ public class LinkedInConnectorClient(HttpClient http)
         }
         return await resp.Content.ReadAsByteArrayAsync(ct);
     }
+
+    // ---- Outreach (connection notes, InMail / Open Profile). `recipient` = urn | ACoAA id | profile URL | vanity. ----
+
+    public Task<string> GetProfileRawAsync(Guid accountId, string recipient, CancellationToken ct = default) =>
+        RawAsync(http.GetAsync($"/accounts/{accountId}/profiles/{Uri.EscapeDataString(recipient)}", ct), ct);
+
+    public Task<string> SendInvitationRawAsync(Guid accountId, string recipient, string? note, CancellationToken ct = default) =>
+        RawAsync(http.PostAsJsonAsync($"/accounts/{accountId}/invitations", new { recipient, note }, ct), ct);
+
+    public Task<string> GetInvitationsRawAsync(Guid accountId, int count, int start, CancellationToken ct = default) =>
+        RawAsync(http.GetAsync($"/accounts/{accountId}/invitations?count={count}&start={start}", ct), ct);
+
+    /// <summary><paramref name="action"/>: accept | ignore.</summary>
+    public Task<string> ReplyInvitationRawAsync(
+        Guid accountId, string invitationId, string sharedSecret, string action, CancellationToken ct = default) =>
+        RawAsync(http.PostAsJsonAsync(
+            $"/accounts/{accountId}/invitations/{Uri.EscapeDataString(invitationId)}/{action}", new { sharedSecret }, ct), ct);
+
+    public async Task<InMailSendResult> SendInMailAsync(
+        Guid accountId, string recipient, string? subject, string text, CancellationToken ct = default)
+    {
+        var resp = await http.PostAsJsonAsync($"/accounts/{accountId}/inmail", new { recipient, subject, text }, ct);
+        if (resp.IsSuccessStatusCode)
+            return await resp.Content.ReadFromJsonAsync<InMailSendResult>(ct) ?? new InMailSendResult(null, null, null);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        throw new ConnectorException((int)resp.StatusCode, $"linkedin inmail failed: {body}");
+    }
+
+    private static async Task<string> RawAsync(Task<HttpResponseMessage> call, CancellationToken ct)
+    {
+        var resp = await call;
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+            throw new ConnectorException((int)resp.StatusCode, $"linkedin connector: {body}");
+        return body;
+    }
 }
+
+/// <summary>Body the connector returns from /inmail: event id, new thread id, resolved profile urn.</summary>
+public record InMailSendResult(string? Id, string? ThreadId, string? ProfileUrn);
 
 /// <summary>Body the LinkedIn connector returns from /connect, /challenge and /qr.</summary>
 public record LinkedInStatusResponse(

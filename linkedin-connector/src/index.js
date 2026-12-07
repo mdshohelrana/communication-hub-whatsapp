@@ -170,6 +170,40 @@ app.post("/accounts/:id/comment", async (req, res, next) => {
   }
 });
 
+// ---- Outreach ----
+// `recipient` everywhere = fsd_profile urn | ACoAA id | profile URL | public id (vanity).
+const route = (fn) => async (req, res, next) => {
+  try {
+    res.json(await fn(req));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
+};
+
+app.get("/accounts/:id/profiles/:recipient", route((req) =>
+  sessions.getProfile(req.params.id, req.params.recipient)));
+
+// Connection request: { recipient, note? } (note ≤ 300 chars).
+app.post("/accounts/:id/invitations", route(async (req) => ({
+  status: "sent",
+  ...(await sessions.sendInvitation(req.params.id, req.body?.recipient, req.body?.note)),
+})));
+
+// Pending requests received, with notes + the sharedSecret needed to reply.
+app.get("/accounts/:id/invitations", route((req) =>
+  sessions.getInvitations(req.params.id, { count: Number(req.query.count) || 20, start: Number(req.query.start) || 0 })));
+
+// Accept / ignore: { sharedSecret }.
+app.post("/accounts/:id/invitations/:invitationId/:action(accept|ignore)", route((req) =>
+  sessions.replyInvitation(req.params.id, req.params.invitationId, req.body?.sharedSecret, req.params.action)));
+
+// InMail / Open Profile message: { recipient, subject?, text }.
+app.post("/accounts/:id/inmail", route(async (req) => ({
+  status: "sent",
+  ...(await sessions.sendInMail(req.params.id, req.body?.recipient, req.body?.subject, req.body?.text)),
+})));
+
 // Fetch notifications directly (read-only; the poller also forwards new ones automatically).
 app.get("/accounts/:id/notifications", async (req, res, next) => {
   try {
