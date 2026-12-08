@@ -35,7 +35,9 @@ public record WebhookEvent(
             ReplyTo: m.ReplyToMessageId is null ? null
                 : new ReplyPayload(m.ReplyToMessageId, m.ReplyToText, m.ReplyToSenderId),
             Mentions: m.Mentions,
-            Poll: m.PollName is null ? null : new PollPayload(m.PollName, m.PollOptions)));
+            Poll: m.PollName is null ? null : new PollPayload(m.PollName, m.PollOptions),
+            Subject: m.Subject,
+            IsInMail: m.IsInMail));
 
     public static WebhookEvent Reaction(ReactionInfo r) => new(
         Id: NewId(),
@@ -104,6 +106,7 @@ public record WebhookEvent(
             "newsletter_issue" => "newsletter.issue_published",
             "group" => "linkedin_group.joined",
             "event" => "event.added",
+            "invitation" => "invitation.received",
             _ => $"{i.Kind}.added",
         },
         Provider: i.Provider,
@@ -147,7 +150,9 @@ public record MessagePayload(
     List<AttachmentPayload> Attachments,
     ReplyPayload? ReplyTo,
     List<string> Mentions,
-    PollPayload? Poll);
+    PollPayload? Poll,
+    string? Subject = null,
+    bool IsInMail = false);
 
 public record AttachmentPayload(string Type, string? Url, string? MimeType, string? FileName, long? SizeBytes);
 public record ReplyPayload(string MessageId, string? Text, string? SenderId);

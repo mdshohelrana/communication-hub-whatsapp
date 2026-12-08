@@ -23,6 +23,7 @@ const { LoginAttempt, clearBrowserState } = require("./login");
 const savedCredentials = require("./credentials");
 const { VoyagerClient, normalizeMemberUrn } = require("./voyager");
 const { RealtimeStream } = require("./realtime");
+const outreach = require("./outreach");
 
 /**
  * Owns every LinkedIn session, one per accountId. Mirrors the WhatsApp
@@ -405,6 +406,99 @@ class SessionManager {
     return withErrorTag(() => session.voyager.commentOnPost(postUrn, text), session);
   }
 
+  // ---- Outreach: profile lookup, connection requests, InMail / Open Profile ----
+
+  /** recipient (urn | ACoAA id | profile URL | vanity) -> fsd_profile urn; a vanity costs one read. */
+  async _resolveProfileUrn(session, recipient) {
+    const r = outreach.parseRecipient(recipient);
+    if (!r) throw badRequest("recipient is required");
+    if (r.urn) return r.urn;
+    const profile = await this._fetchProfile(session, r.publicId);
+    if (!profile?.profileUrn) throw notFound(`no LinkedIn profile for '${r.publicId}'`);
+    return profile.profileUrn;
+  }
+
+  async _fetchProfile(session, publicIdOrUrn) {
+    await session.sched.schedule("read", { outbound: false });
+    return outreach.extractProfile(await withErrorTag(() => session.voyager.getProfile(publicIdOrUrn), session));
+  }
+
+  /** Name, headline, 1st-degree or not, Premium, Open Profile (null = unknown). */
+  async getProfile(accountId, recipient) {
+    const session = this._requireConnected(accountId);
+    const r = outreach.parseRecipient(recipient);
+    if (!r) throw badRequest("recipient is required");
+    const profile = await this._fetchProfile(session, r.urn ?? r.publicId);
+    if (!profile) throw notFound(`no LinkedIn profile for '${recipient}'`);
+    return profile;
+  }
+
+  /** Connection request with an optional note. Counts against the "invite" cap. */
+  async sendInvitation(accountId, recipient, note) {
+    const session = this._requireConnected(accountId);
+    if (note && note.length > outreach.NOTE_MAX) throw badRequest(`note is longer than ${outreach.NOTE_MAX} characters`);
+    const urn = await this._resolveProfileUrn(session, recipient);
+    await session.sched.schedule("invite");
+    const res = await withErrorTag(() => session.voyager.sendInvitation(urn, note || null), session);
+    const invitationUrn = outreach.findKey(res, (k, v) => k === "invitationUrn" && typeof v === "string") ?? null;
+    this._debug({ accountId, invited: urn, withNote: !!note });
+    return { profileUrn: urn, invitationUrn };
+  }
+
+  /** Pending requests sent to this account, each with its note and the sharedSecret needed to reply. */
+  async getInvitations(accountId, opts) {
+    const session = this._requireConnected(accountId);
+    await session.sched.schedule("read", { outbound: false });
+    return outreach.extractInvitations(
+      await withErrorTag(() => session.voyager.getReceivedInvitations(opts), session),
+    );
+  }
+
+  async replyInvitation(accountId, invitationId, sharedSecret, action) {
+    const session = this._requireConnected(accountId);
+    if (!invitationId || !sharedSecret) throw badRequest("invitationId and sharedSecret are required");
+    if (action !== "accept" && action !== "ignore") throw badRequest("action must be accept or ignore");
+    await session.sched.schedule("send");
+    await withErrorTag(() => session.voyager.replyInvitation(invitationId, sharedSecret, action), session);
+    return { invitationId, action };
+  }
+
+  /**
+   * InMail with a subject. Same call for Open Profile members — LinkedIn makes
+   * it free for them and spends a credit otherwise (fails without Premium).
+   */
+  async sendInMail(accountId, recipient, subject, text) {
+    const session = this._requireConnected(accountId);
+    if (!text) throw badRequest("text is required");
+    const urn = await this._resolveProfileUrn(session, recipient);
+    await session.sched.schedule("invite");
+    const result = await withErrorTag(
+      () => session.voyager.sendToMember(urn, text, [], { subject: subject || null, inmail: true }),
+      session,
+    );
+    if (result.id) session.seen.add(result.id);
+    this._debug({ accountId, inmail: urn, eventUrn: result.id ?? null });
+    return { ...result, profileUrn: urn };
+  }
+
+  /** Whole pending list to the backend's /items (kind "invitation"): it stores new ones and fires invitation.received. */
+  async _pollInvitationsOnce(accountId, log) {
+    const session = this.sessions.get(accountId);
+    if (!session) return;
+    await session.sched.schedule("read", { outbound: false });
+    const list = outreach.extractInvitations(await session.voyager.getReceivedInvitations({ count: 50 }));
+    await forwardFollowedItems(
+      accountId, "invitation", null,
+      list.map((i) => ({
+        id: i.invitationId,
+        title: i.from.name,
+        url: i.from.publicId ? `https://www.linkedin.com/in/${i.from.publicId}/` : null,
+        data: i,
+      })),
+      log,
+    );
+  }
+
   /** Fetch notifications straight through (not stored here — the poller forwards new ones). */
   async getNotifications(accountId, opts) {
     const session = this._requireConnected(accountId);
@@ -628,6 +722,17 @@ class SessionManager {
       for (const n of extractNotifications(notifData)) this._forwardNotification(accountId, n, log);
     } catch (err) {
       this._debug({ accountId, notificationsPollError: err.message });
+    }
+
+    // Incoming connection requests (+ notes) — slower cadence than messages,
+    // isolated like notifications so an unverified endpoint can't block the rest.
+    if (Date.now() - (session.invitesPolledAt ?? 0) >= config.invitePollIntervalMs) {
+      session.invitesPolledAt = Date.now();
+      try {
+        await this._pollInvitationsOnce(accountId, log);
+      } catch (err) {
+        this._debug({ accountId, invitationsPollError: err.message });
+      }
     }
 
     // New posts + new engagement on the account's own posts — isolated the
@@ -864,6 +969,7 @@ class SessionManager {
       from: ev.from ?? null,
       fromMe,
       subject: ev.subject ?? null,
+      isInMail: !!ev.isInMail,
       body: { text: ev.text ?? "" },
       attachments: ev.attachments ?? [],
       createdAt: ev.createdAt ?? Date.now(),
@@ -1671,6 +1777,8 @@ function shapeEvent(el, threadId) {
     from: from ? normalizeMemberUrn(from) : null,
     text,
     subject: typeof content?.subject === "string" ? content.subject : null,
+    // Event subtype: MEMBER_TO_MEMBER | INMAIL | INMAIL_REPLY | SPONSORED_INMAIL | ...
+    isInMail: /INMAIL/.test(el.subtype ?? content?.subtype ?? ""),
     attachments,
     createdAt: el.createdAt || content?.createdAt || Date.now(),
   };
@@ -1727,6 +1835,11 @@ function badRequest(msg) {
 function conflict(msg) {
   const e = new Error(msg);
   e.statusCode = 409;
+  return e;
+}
+function notFound(msg) {
+  const e = new Error(msg);
+  e.statusCode = 404;
   return e;
 }
 function tag(err, kind) {

@@ -24,6 +24,7 @@ services:
       ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=unified_messaging;Username=unified;Password=unified
       WhatsAppConnector__BaseUrl: http://whatsapp-connector:3001
       LinkedInConnector__BaseUrl: http://linkedin-connector:3002
+      TikTokConnector__BaseUrl: http://tiktok-connector:3003
       Connector__SharedSecret: dev-connector-secret
       Admin__SharedSecret: dev-admin-secret
     ports:
@@ -64,9 +65,29 @@ services:
     depends_on:
       - backend
 
+  tiktok-connector:
+    build:
+      context: ./tiktok-connector
+    container_name: unified-messaging-tiktok
+    environment:
+      PORT: 3003
+      BACKEND_URL: http://backend:5080
+      CONNECTOR_SECRET: dev-connector-secret
+      CONNECTOR_PUBLIC_URL: http://localhost:3003
+      TIKTOK_CLIENT_KEY: ${TIKTOK_CLIENT_KEY:-}
+      TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
+      TIKTOK_REDIRECT_URI: ${TIKTOK_REDIRECT_URI:-http://localhost:3003/oauth/callback}
+    ports:
+      - "3003:3003"
+    volumes:
+      - tt_sessions:/app/sessions
+    depends_on:
+      - backend
+
 volumes:
   pgdata:
   wa_sessions:
   wa_media:
   wa_polls:
   li_sessions:
+  tt_sessions:

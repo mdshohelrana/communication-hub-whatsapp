@@ -324,7 +324,7 @@ public static class AccountEndpoints
         });
 
         // Newsletters, newsletter issues, groups and events the follow poller has stored,
-        // newest first. ?kind= narrows to one of newsletter|newsletter_issue|group|event.
+        // newest first. ?kind= narrows to one of newsletter|newsletter_issue|group|event|invitation.
         group.MapGet("/{id:guid}/followed-items", async (
             Guid id, HttpRequest http, AppDbContext db, CancellationToken ct, string? kind = null, int take = 50) =>
         {
@@ -898,7 +898,7 @@ public static class AccountEndpoints
         post.RawJson = JsonSerializer.Serialize(p);
     }
 
-    private static async Task<IResult> PersistOutboundAsync(
+    internal static async Task<IResult> PersistOutboundAsync(
         UnifiedMessage message, AppDbContext db, CustomerWebhookDispatcher dispatcher,
         ConversationService conversations, Guid accountId, CancellationToken ct)
     {

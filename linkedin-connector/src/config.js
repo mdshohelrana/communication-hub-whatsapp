@@ -63,6 +63,9 @@ module.exports = {
   followPollIntervalMs: int(process.env.FOLLOW_POLL_INTERVAL_MS, 2 * 60 * 60 * 1000),
   followPollPerTick: int(process.env.FOLLOW_POLL_PER_TICK, 3),
   realtimeEnabled: bool(process.env.REALTIME_ENABLED, true),
+  // Incoming connection requests (invitation.received) — checked inside the
+  // conversation poll, at most this often. One metered read per check.
+  invitePollIntervalMs: int(process.env.INVITE_POLL_INTERVAL_MS, 15 * 60 * 1000),
 
   // Auto-reconnect backoff (ms) for the realtime stream.
   reconnectBaseDelay: 3000,

@@ -171,7 +171,7 @@ class VoyagerClient {
    * @param {string} memberUrn  "urn:li:fsd_profile:..." or bare id
    * @param {string[]} mediaUrns  media URNs from uploadMedia(), if any
    */
-  async sendToMember(memberUrn, text, mediaUrns = []) {
+  async sendToMember(memberUrn, text, mediaUrns = [], { subject = null, inmail = false } = {}) {
     const urn = normalizeMemberUrn(memberUrn);
     const body = {
       keyVersion: "LEGACY_INBOX",
@@ -183,11 +183,15 @@ class VoyagerClient {
               body: text,
               attributedBody: { text, attributes: [] },
               mediaAttachments: mediaUrns.map((urn2) => ({ id: urn2 })),
+              ...(subject ? { subject } : {}),
             },
           },
         },
         recipients: [urn],
-        subtype: "MEMBER_TO_MEMBER",
+        // INMAIL also covers Open Profile: LinkedIn makes it free when the
+        // recipient has Open Profile on, otherwise it spends an InMail credit.
+        // UNVERIFIED against a live capture — the MEMBER_TO_MEMBER path is.
+        subtype: inmail ? "INMAIL" : "MEMBER_TO_MEMBER",
       },
     };
     const res = await this._post(`/messaging/conversations?action=create`, body);
@@ -383,6 +387,46 @@ class VoyagerClient {
     );
     const id = res?.data?.value?.entityUrn || res?.data?.entityUrn || null;
     return { id, postUrn, text };
+  }
+
+  // ---- Outreach: profiles + connection invitations ----
+  // Shapes follow the open-source linkedin-api client; UNVERIFIED against a live
+  // capture here (the extractors in outreach.js accept both REST.li shapes).
+
+  /** Profile by public identifier ("john-doe-123") or fsd_profile urn. */
+  async getProfile(publicIdOrUrn) {
+    if (publicIdOrUrn.startsWith("urn:")) {
+      return this._get(`/identity/dash/profiles/${encodeURIComponent(normalizeMemberUrn(publicIdOrUrn))}`);
+    }
+    return this._get(`/identity/dash/profiles?q=memberIdentity&memberIdentity=${encodeURIComponent(publicIdOrUrn)}`);
+  }
+
+  /** Send a connection request, optionally with a note (≤300 chars; free accounts get fewer). */
+  async sendInvitation(profileUrn, note) {
+    return this._post(
+      "/voyagerRelationshipsDashMemberRelationships?action=verifyQuotaAndCreateV2" +
+        "&decorationId=com.linkedin.voyager.dash.deco.relationships.InvitationCreationResultWithInvitee-2",
+      {
+        invitee: { inviteeUnion: { memberProfile: normalizeMemberUrn(profileUrn) } },
+        ...(note ? { customMessage: note } : {}),
+      },
+    );
+  }
+
+  /** Pending connection requests sent TO this account, with their notes. */
+  async getReceivedInvitations({ count = 20, start = 0 } = {}) {
+    return this._get(
+      `/relationships/invitationViews?start=${start}&count=${count}&includeInsights=true&q=receivedInvitation`,
+    );
+  }
+
+  /** action: "accept" | "ignore". sharedSecret comes from getReceivedInvitations. */
+  async replyInvitation(invitationId, sharedSecret, action) {
+    return this._post(`/relationships/invitations/${encodeURIComponent(invitationId)}?action=${action}`, {
+      invitationId,
+      invitationSharedSecret: sharedSecret,
+      isGenericInvitation: false,
+    });
   }
 
   /** Recent notifications for the logged-in member (read-only). */

@@ -105,4 +105,20 @@ public class LinkedInAdapterTests
         Assert.Null(Adapter.ParseIncoming(Payload(
             """{ "threadId": "2-abc==", "body": { "text": "hi" } }""", accountId: "not-a-guid")));
     }
+
+    [Fact]
+    public void Carries_inmail_flag_and_subject()
+    {
+        var msg = Adapter.ParseIncoming(Payload("""
+        { "threadId": "2-in==", "eventUrn": "urn:li:x:9", "from": "urn:li:fsd_profile:R",
+          "isInMail": true, "subject": "Role at Acme", "body": { "text": "Open to chat?" } }
+        """))!;
+        Assert.True(msg.IsInMail);
+        Assert.Equal("Role at Acme", msg.Subject);
+        Assert.Equal("Open to chat?", msg.Text);
+
+        var plain = Adapter.ParseIncoming(Payload("""{ "threadId": "2-a==", "body": { "text": "hi" } }"""))!;
+        Assert.False(plain.IsInMail);
+        Assert.Null(plain.Subject);
+    }
 }

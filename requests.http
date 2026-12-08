@@ -156,6 +156,35 @@ X-Account-Password: {{pw}}
 POST {{api}}/api/accounts/{{liId}}/logout
 X-Account-Password: {{pw}}
 
+### L-out-1. Profile lookup — connected? premium? openProfile?
+GET {{api}}/api/accounts/{{liId}}/linkedin/profiles/jane-doe
+X-Account-Password: {{pw}}
+
+### L-out-2. Connection request with a note (≤ 300 chars)
+POST {{api}}/api/accounts/{{liId}}/invitations
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "recipient": "https://www.linkedin.com/in/jane-doe/", "note": "Hi Jane, loved your talk on X — would like to connect." }
+
+### L-out-3. Pending requests received (note + sharedSecret)
+GET {{api}}/api/accounts/{{liId}}/invitations?count=20
+X-Account-Password: {{pw}}
+
+### L-out-4. Accept one (or /ignore)
+POST {{api}}/api/accounts/{{liId}}/invitations/6999999999999999999/accept
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "sharedSecret": "from-the-list-above" }
+
+### L-out-5. InMail / Open Profile message
+POST {{api}}/api/accounts/{{liId}}/inmail
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "recipient": "jane-doe", "subject": "Quick question", "text": "Hi Jane, ..." }
+
 ### --- Simulated LinkedIn connector calls (normally the Node service makes these) ---
 
 ### Inbound message (normalized realtime/poll payload)
@@ -182,3 +211,58 @@ Content-Type: application/json
 X-Connector-Secret: {{connectorSecret}}
 
 { "accountId": "{{liId}}", "status": "connected", "externalAccountId": "urn:li:fsd_profile:ME" }
+
+### ===================================================================
+### TikTok (official OAuth API + unofficial DM session). See tiktok-connector/README.md
+### ===================================================================
+
+### T1. Create a TikTok account
+# @name createTt
+POST {{api}}/api/accounts
+Content-Type: application/json
+
+{ "provider": "tiktok", "password": "{{pw}}", "displayName": "My TikTok" }
+
+### capture id
+@ttId = {{createTt.response.body.id}}
+
+### T2. OAuth half — empty body returns { redirectUrl }; open it, approve, status flips to connected
+POST {{api}}/api/accounts/{{ttId}}/connect
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{}
+
+### T3. DM half — sessionid cookie (or "cookieHeader": full Cookie header) from a logged-in tiktok.com tab
+POST {{api}}/api/accounts/{{ttId}}/connect
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "sessionid": "paste-sessionid-cookie", "proxyUrl": "http://<user>:<pass>@<proxy-host>:<port>" }
+
+### T4. Send a DM — chatId is the recipient's username
+POST {{api}}/api/accounts/{{ttId}}/messages
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "chatId": "someusername", "text": "hey from the unified API" }
+
+### T5. Profile / videos (OAuth half)
+GET {{api}}/api/accounts/{{ttId}}/tiktok/profile
+X-Account-Password: {{pw}}
+
+###
+GET {{api}}/api/accounts/{{ttId}}/tiktok/videos?count=10
+X-Account-Password: {{pw}}
+
+### T6. Publish a video from a URL on a domain verified in the TikTok app (unaudited apps: SELF_ONLY)
+# @name publishTt
+POST {{api}}/api/accounts/{{ttId}}/tiktok/videos
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "videoUrl": "https://your-verified-domain.com/clip.mp4", "title": "hello #api", "privacyLevel": "SELF_ONLY" }
+
+###
+GET {{api}}/api/accounts/{{ttId}}/tiktok/videos/publish/{{publishTt.response.body.publish_id}}
+X-Account-Password: {{pw}}

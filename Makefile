@@ -1,18 +1,15 @@
-.PHONY: db db-stop api connector linkedin-connector migrate test install
+.PHONY: db db-stop api connector linkedin-connector tiktok-connector migrate test install
 
-DB_NAME := unified-messaging-postgres
-
-db:  ## Start PostgreSQL (tries `docker compose`, falls back to `docker run`)
-	@docker compose up -d 2>/dev/null || docker run -d --name $(DB_NAME) \
-		-e POSTGRES_USER=unified -e POSTGRES_PASSWORD=unified -e POSTGRES_DB=unified_messaging \
-		-p 5432:5432 postgres:17-alpine || docker start $(DB_NAME)
+db:  ## Start local PostgreSQL (Homebrew). Expects role/db `unified` / `unified_messaging`, password `unified`
+	brew services start postgresql@17
 
 db-stop:
-	@docker compose down 2>/dev/null || docker stop $(DB_NAME)
+	brew services stop postgresql@17
 
 install:
 	cd whatsapp-connector && npm install
 	cd linkedin-connector && npm install
+	cd tiktok-connector && npm install
 
 migrate:
 	cd backend/UnifiedMessaging.Api && dotnet ef database update
@@ -25,6 +22,9 @@ connector:  ## Run the Node/Baileys WhatsApp connector on :3001
 
 linkedin-connector:  ## Run the Node/Voyager LinkedIn connector on :3002
 	cd linkedin-connector && npm start
+
+tiktok-connector:  ## Run the Node TikTok connector (OAuth API + DM session) on :3003
+	cd tiktok-connector && npm start
 
 test:
 	dotnet test
