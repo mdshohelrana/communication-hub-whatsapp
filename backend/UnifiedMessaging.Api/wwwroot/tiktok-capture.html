@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TikTok Comment Capture</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.5 system-ui, -apple-system, sans-serif; }
+  body { max-width: 920px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 16px; margin: 0 0 8px; }
+  a.bm { display: inline-block; padding: 4px 10px; border-radius: 6px; background: #fe2c55; color: #fff; text-decoration: none; font-weight: 600; cursor: grab; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); vertical-align: top; }
+  th { font-weight: 600; white-space: nowrap; }
+  td.n { text-align: right; white-space: nowrap; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .warn { color: #d97706; }
+  .bad { color: #dc2626; }
+  .ok { color: #16a34a; }
+  code { font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>TikTok comment capture</h1>
+
+<section id="install">
+  <p>TikTok won't give comments to the connector's automated browser, but it shows them to you.
+     This bookmark copies the comments you can see on a video into the hub.</p>
+  <ol>
+    <li>Drag this to your bookmarks bar: <a id="bm" class="bm">TikTok comments → hub</a></li>
+    <li>In your normal browser, open a TikTok video or photo post and open its comments.
+        Scroll the comment list to load as many as you want.</li>
+    <li>Click the bookmark. This page opens with the comments — check them and click <b>Save</b>.</li>
+    <li><code>GET /api/accounts/{id}/tiktok/comments?video=&lt;video link or id&gt;</code> then returns them.</li>
+  </ol>
+</section>
+
+<section id="capture" hidden>
+  <h2>Video <span id="vid"></span></h2>
+  <p id="summary"></p>
+  <div class="row">
+    <label>Account <select id="acct"></select></label>
+    <button id="save">Save</button>
+    <span id="status"></span>
+  </div>
+  <table>
+    <thead><tr><th>User</th><th>Comment</th><th>Likes</th><th>Replies</th><th>When</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</section>
+
+<script>
+// Runs inside tiktok.com when the bookmark is clicked: reads the comment panel the
+// person has open and hands the result to this page via the URL fragment (never sent
+// to any server; avoids TikTok's CSP and opener isolation).
+function capture(origin) {
+  const m = location.pathname.match(/\/@([^/]+)\/(video|photo)\/(\d+)/);
+  if (!/(^|\.)tiktok\.com$/.test(location.hostname) || !m) return alert("Open a TikTok video or photo post first.");
+  const num = (s) => {
+    s = (s || "").trim().toUpperCase().replace(/,/g, "");
+    const n = parseFloat(s);
+    return isFinite(n) ? Math.round(n * (s.endsWith("K") ? 1e3 : s.endsWith("M") ? 1e6 : 1)) : null;
+  };
+  const comments = [...document.querySelectorAll('[class*="DivCommentItemWrapper"]')].map((w) => {
+    const top = w.querySelector('[class*="DivCommentObjectWrapper"]') || w; // first = the top-level comment, replies come after
+    const uEl = top.querySelector('[data-e2e="comment-username-1"]');
+    const a = (uEl && (uEl.closest("a") || uEl.querySelector("a"))) || top.querySelector('a[href*="/@"]');
+    const handle = a && (a.getAttribute("href").match(/\/@([^/?#]+)/) || [])[1];
+    const textEl = top.querySelector('[data-e2e="comment-level-1"]');
+    const likeEl = top.querySelector('[data-e2e="comment-like-count"]');
+    const replies = (w.innerText.match(/View (\d[\d.,]*[KM]?) repl/i) || [])[1];
+    const time = [...top.querySelectorAll("span, p, div")].map((e) => e.childElementCount ? "" : e.innerText.trim())
+      .find((t) => /^(\d+[smhdw] ago|\d{1,2}-\d{1,2}|\d{4}-\d{1,2}-\d{1,2}|yesterday|just now)$/i.test(t));
+    return {
+      username: handle ? decodeURIComponent(handle) : null,
+      nickname: uEl ? uEl.innerText.trim() : null,
+      text: textEl ? textEl.innerText.trim() : null,
+      likeCount: likeEl ? num(likeEl.innerText) : null,
+      replyCount: replies ? num(replies) : null,
+      timeText: time || null,
+    };
+  }).filter((c) => c.username || c.text);
+  if (!comments.length) return alert("No comments on screen. Open the comment panel (scroll it to load more), then click the bookmark again.");
+  const payload = { video: m[3], owner: m[1], url: location.href.split("?")[0], comments };
+  window.open(origin + "/tiktok-capture.html#" + encodeURIComponent(JSON.stringify(payload)), "_blank");
+}
+
+const $ = (id) => document.getElementById(id);
+$("bm").href = "javascript:" + encodeURIComponent("(" + capture + ")(" + JSON.stringify(location.origin) + ")");
+$("bm").onclick = (e) => { e.preventDefault(); alert("Drag this to your bookmarks bar, then click it on a TikTok video page."); };
+
+let data = null;
+try { if (location.hash.length > 1) data = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch {}
+if (location.hash) history.replaceState(null, "", location.pathname); // keep comments out of history/reloads
+
+let accounts = [];
+try { accounts = JSON.parse(localStorage.getItem("tt_accounts")) || []; } catch {}
+
+if (data) {
+  $("install").hidden = true;
+  $("capture").hidden = false;
+  $("vid").textContent = data.video + (data.owner ? ` by @${data.owner}` : "");
+  const noText = data.comments.filter((c) => !c.text).length;
+  $("summary").textContent = `${data.comments.length} comments captured from ${data.url}.`;
+  if (noText) $("summary").insertAdjacentHTML("beforeend",
+    ` <span class="warn">${noText} have no text — TikTok's page layout may have changed; send a screenshot of the comment panel.</span>`);
+  for (const c of data.comments) {
+    const tr = $("rows").insertRow();
+    tr.insertCell().textContent = c.username ? "@" + c.username + (c.nickname && c.nickname !== c.username ? ` (${c.nickname})` : "") : "?";
+    tr.insertCell().textContent = c.text ?? "";
+    for (const v of [c.likeCount, c.replyCount]) Object.assign(tr.insertCell(), { className: "n", textContent: v ?? "–" });
+    tr.insertCell().textContent = c.timeText ?? "";
+  }
+  if (!accounts.length) {
+    $("acct").disabled = $("save").disabled = true;
+    $("status").innerHTML = `<span class="bad">No TikTok account in this browser — add it in the <a href="/">dev console</a> first (it keeps the password here).</span>`;
+  }
+  for (const a of accounts) $("acct").add(new Option(`${a.displayName || a.id.slice(0, 8)} — ${a.id}`, a.id));
+
+  $("save").onclick = async () => {
+    const a = accounts.find((x) => x.id === $("acct").value);
+    $("save").disabled = true;
+    $("status").textContent = "saving…";
+    try {
+      const res = await fetch(`/api/accounts/${a.id}/tiktok/comments/captured`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Api-Key": localStorage.getItem("um_api_key") || "", "X-Account-Password": a.password || "" },
+        body: JSON.stringify({ video: data.video, comments: data.comments }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || res.status);
+      $("status").innerHTML = `<span class="ok">Saved ${body.saved} comments.</span> <code>GET /api/accounts/${a.id}/tiktok/comments?video=${data.video}</code>`;
+    } catch (e) {
+      $("status").innerHTML = "";
+      $("status").appendChild(Object.assign(document.createElement("span"), { className: "bad", textContent: "Save failed: " + e.message }));
+      $("save").disabled = false;
+    }
+  };
+}
+</script>
+</body>
+</html>

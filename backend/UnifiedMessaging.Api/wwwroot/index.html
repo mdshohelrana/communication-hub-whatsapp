@@ -336,6 +336,8 @@
       <div class="hint" style="margin-bottom:8px">
         Two halves per account: <b>OAuth</b> (official — profile, videos, publishing) and
         <b>DM session</b> (unofficial web cookie — text DMs; can get the account restricted).
+        Comments: TikTok withholds them from the automated browser — capture them from your own browser with the
+        <a href="/tiktok-capture.html" target="_blank">comment capture bookmark</a>.
       </div>
 
       <fieldset>
@@ -1189,12 +1191,17 @@ const TT = makeController("tt", {
         body: { chatId: "some_username", text: "hello from the unified API" } },
       { m: "GET",  p: `/api/accounts/${eid}/conversations`, desc: "Inbox — one row per DM thread" },
       { m: "GET",  p: `/api/accounts/${eid}/webhooks`, desc: "List webhook subscriptions" },
-      { m: "GET",  p: `/api/accounts/${eid}/tiktok/profile`, desc: "Profile (OAuth)" },
-      { m: "GET",  p: `/api/accounts/${eid}/tiktok/videos?count=20`, desc: "Own videos (OAuth), ?cursor= for more" },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/profile`, desc: "Profile + follower/like counts (OAuth, else the web session)" },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/videos?count=20`, desc: "Own videos + photo posts with like/comment/share/view counts (OAuth, else the web session — first page only)" },
       { m: "GET",  p: `/api/accounts/${eid}/tiktok/creator-info`, desc: "Allowed privacy levels — check before publishing" },
       { m: "POST", p: `/api/accounts/${eid}/tiktok/videos`, desc: "Publish a video from a URL on a verified domain",
         body: { videoUrl: "https://your-verified-domain.com/clip.mp4", title: "test", privacyLevel: "SELF_ONLY" } },
-      { m: "GET",  p: `/api/accounts/${eid}/tiktok/videos/publish/PUBLISH_ID`, desc: "Publish status — edit the publish_id" },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/videos/publish/PUBLISH_ID`, desc: "Publish status (videos and photo posts) — edit the publish_id" },
+      { m: "POST", p: `/api/accounts/${eid}/tiktok/photos`, desc: "Photo post: 1–35 JPG/WEBP URLs on a verified domain",
+        body: { imageUrls: ["https://your-verified-domain.com/1.jpg", "https://your-verified-domain.com/2.jpg"], title: "test", description: "carousel", privacyLevel: "SELF_ONLY" } },
+      { m: "GET",  p: `/api/accounts/${eid}/tiktok/comments?video=https://www.tiktok.com/@someuser/video/1234567890123456789`, desc: "Comments on a video — returns what you captured with the comment capture bookmark (/tiktok-capture.html); edit the video URL or id" },
+      { m: "POST", p: `/api/accounts/${eid}/tiktok/comments`, desc: "Comment on a video (web session, ≤ 150 chars)",
+        body: { video: "https://www.tiktok.com/@someuser/video/1234567890123456789", text: "great video!" } },
     ];
     $("#ttEndpoints").innerHTML = "";
     for (const ep of eps) {

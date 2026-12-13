@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const config = require("./config");
@@ -18,6 +19,29 @@ const httpError = (statusCode, message) => Object.assign(new Error(message), { s
 function requireApp() {
   if (!config.clientKey || !config.clientSecret)
     throw httpError(501, "TikTok OAuth isn't configured — set TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET");
+}
+
+// OAuth state = "<accountId>.<expiry>.<nonce>.<hmac>": signed instead of kept in memory, so a
+// login link survives a connector restart/deploy and works on any instance. Not single-use, but
+// the code TikTok returns with it is.
+const STATE_TTL_MS = 15 * 60_000;
+const sign = (body) => crypto.createHmac("sha256", config.clientSecret).update(body).digest("base64url");
+
+function makeState(accountId, now = Date.now()) {
+  const body = `${accountId}.${now + STATE_TTL_MS}.${crypto.randomBytes(8).toString("hex")}`;
+  return `${body}.${sign(body)}`;
+}
+
+/** The accountId a state was made for, or null if it's forged, malformed or expired. */
+function readState(state, now = Date.now()) {
+  if (!config.clientSecret || typeof state !== "string") return null;
+  const i = state.lastIndexOf(".");
+  const body = state.slice(0, i);
+  const mac = Buffer.from(state.slice(i + 1));
+  const expected = Buffer.from(sign(body));
+  if (i < 0 || mac.length !== expected.length || !crypto.timingSafeEqual(mac, expected)) return null;
+  const [accountId, exp] = body.split(".");
+  return Number(exp) > now ? accountId : null;
 }
 
 function authorizeUrl(state) {
@@ -91,7 +115,9 @@ async function revoke(accountId) {
 /** A valid access token for the account, refreshing (and persisting) when needed. */
 async function accessToken(accountId) {
   let t = loadTokens(accountId);
-  if (!t) throw httpError(409, "TikTok OAuth not connected for this account — POST /connect first");
+  if (!t && !config.clientKey)
+    throw httpError(501, "publishing needs TikTok's official API, which isn't configured — set TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET / TIKTOK_REDIRECT_URI, then POST /connect {} and approve the redirectUrl");
+  if (!t) throw httpError(409, "TikTok OAuth not connected for this account — POST /connect {} and open the redirectUrl to approve");
   if (needsRefresh(t)) {
     t = await tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh_token });
     saveTokens(accountId, t);
@@ -147,10 +173,37 @@ const publishVideo = (accountId, { videoUrl, title, privacyLevel = "SELF_ONLY", 
     source_info: { source: "PULL_FROM_URL", video_url: videoUrl },
   });
 
+/**
+ * Photo post (carousel) body: 1–35 JPG/WEBP image URLs on a verified domain, PULL_FROM_URL only.
+ * Same video.publish scope and SELF_ONLY rule as videos; poll publishStatus with the publish_id.
+ */
+function photoPostBody({ imageUrls, title, description, privacyLevel = "SELF_ONLY", coverIndex = 0, disableComment, autoAddMusic = true }) {
+  if (!Array.isArray(imageUrls) || imageUrls.length < 1 || imageUrls.length > 35)
+    throw httpError(400, "imageUrls must be 1–35 image URLs");
+  if (coverIndex < 0 || coverIndex >= imageUrls.length) throw httpError(400, "coverIndex is out of range");
+  return {
+    post_info: {
+      title: title ?? "",
+      description: description ?? "",
+      privacy_level: privacyLevel,
+      disable_comment: !!disableComment,
+      auto_add_music: !!autoAddMusic,
+    },
+    source_info: { source: "PULL_FROM_URL", photo_cover_index: coverIndex, photo_images: imageUrls },
+    post_mode: "DIRECT_POST",
+    media_type: "PHOTO",
+  };
+}
+
+const publishPhotos = (accountId, opts) =>
+  api(accountId, "POST", "/v2/post/publish/content/init/", photoPostBody(opts));
+
 const publishStatus = (accountId, publishId) =>
   api(accountId, "POST", "/v2/post/publish/status/fetch/", { publish_id: publishId });
 
 module.exports = {
+  makeState,
+  readState,
   authorizeUrl,
   requireApp,
   loadTokens,
@@ -163,5 +216,7 @@ module.exports = {
   listVideos,
   creatorInfo,
   publishVideo,
+  photoPostBody,
+  publishPhotos,
   publishStatus,
 };

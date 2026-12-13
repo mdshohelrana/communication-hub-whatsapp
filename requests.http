@@ -247,7 +247,7 @@ X-Account-Password: {{pw}}
 
 { "chatId": "someusername", "text": "hey from the unified API" }
 
-### T5. Profile / videos (OAuth half)
+### T5. Profile / videos (OAuth if connected, else the web session)
 GET {{api}}/api/accounts/{{ttId}}/tiktok/profile
 X-Account-Password: {{pw}}
 
@@ -266,3 +266,21 @@ X-Account-Password: {{pw}}
 ###
 GET {{api}}/api/accounts/{{ttId}}/tiktok/videos/publish/{{publishTt.response.body.publish_id}}
 X-Account-Password: {{pw}}
+
+### T7. Photo post (1–35 JPG/WEBP URLs on a verified domain) — status via the same publish route
+POST {{api}}/api/accounts/{{ttId}}/tiktok/photos
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "imageUrls": ["https://your-verified-domain.com/1.jpg", "https://your-verified-domain.com/2.jpg"], "title": "hello", "description": "carousel #api", "privacyLevel": "SELF_ONLY" }
+
+### T8. Comments on a video (web session) — video = tiktok.com video URL or one of your video ids
+GET {{api}}/api/accounts/{{ttId}}/tiktok/comments?video=https://www.tiktok.com/@someuser/video/1234567890123456789
+X-Account-Password: {{pw}}
+
+###
+POST {{api}}/api/accounts/{{ttId}}/tiktok/comments
+Content-Type: application/json
+X-Account-Password: {{pw}}
+
+{ "video": "https://www.tiktok.com/@someuser/video/1234567890123456789", "text": "great video!" }
