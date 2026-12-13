@@ -45,8 +45,21 @@ public class TikTokConnectorClient(HttpClient http)
     {
         var body = await resp.Content.ReadAsStringAsync(ct);
         if (!resp.IsSuccessStatusCode)
-            throw new ConnectorException((int)resp.StatusCode, $"tiktok connector: {body}");
+            throw new ConnectorException((int)resp.StatusCode, ErrorText(body));
         return body;
+    }
+
+    // The connector answers {"error":"..."}; surface that text instead of escaped JSON.
+    private static string ErrorText(string body)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.String)
+                return e.GetString()!;
+        }
+        catch (System.Text.Json.JsonException) { }
+        return $"tiktok connector: {body}";
     }
 
     private static async Task<T?> ReadAsync<T>(HttpResponseMessage resp, string what, CancellationToken ct)

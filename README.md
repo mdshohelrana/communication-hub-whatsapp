@@ -376,16 +376,39 @@ POST /api/accounts/{id}/connect  { "sessionid": "..." }   # DM half (cookie from
 POST /api/accounts/{id}/messages { "chatId": "<username>", "text": "..." }
 ```
 
-| Endpoint (OAuth half) | Returns |
+`/tiktok/profile` and `/tiktok/videos` use the official API when the account has OAuth
+tokens, and otherwise read tiktok.com through the logged-in web session (`"source": "web"`,
+same field names). The web version adds follower/like counts, photo posts (`media_type`,
+`images`) and `play_url`/`download_url` (signed CDN links: expire within hours, need the
+session's cookies and a tiktok.com Referer), but returns only the first page (~16–35 posts).
+TikTok often refuses its post and comment lists to an automated browser (an empty 200).
+Those routes then answer **503** with that reason rather than an empty list; the official
+API is the dependable source for videos and counts.
+
+| Endpoint (OAuth, or web session) | Returns |
 |---|---|
-| `GET /api/accounts/{id}/tiktok/profile` | open_id, display name, avatar |
-| `GET /api/accounts/{id}/tiktok/videos?cursor=&count=` | own videos + view/like/comment/share counts |
+| `GET /api/accounts/{id}/tiktok/profile` | display name, avatar (web: + username, bio, follower/following/likes/video counts) |
+| `GET /api/accounts/{id}/tiktok/videos?cursor=&count=` | own posts + view/like/comment/share counts (web: first page, cursor ignored) |
+
+| Endpoint (OAuth only) | Returns |
+|---|---|
 | `GET /api/accounts/{id}/tiktok/creator-info` | privacy levels the creator allows |
 | `POST /api/accounts/{id}/tiktok/videos` | `{ videoUrl, title, privacyLevel }` → `{ publish_id }` |
-| `GET /api/accounts/{id}/tiktok/videos/publish/{publishId}` | publish status |
+| `GET /api/accounts/{id}/tiktok/videos/publish/{publishId}` | publish status (videos and photo posts) |
+| `POST /api/accounts/{id}/tiktok/photos` | `{ imageUrls: [1–35 JPG/WEBP], title, description, privacyLevel, coverIndex }` → `{ publish_id }` |
+
+| Endpoint (web/cookie half) | Returns |
+|---|---|
+| `GET /api/accounts/{id}/tiktok/comments?video=<tiktok.com video URL or id>` | first ~20 top-level comments: id, text, author, likeCount, replyCount, createdAt |
+| `POST /api/accounts/{id}/tiktok/comments` | `{ video, text (≤ 150) }` → `{ status: posted\|unconfirmed, id }` |
+
+A bare video id means one of the connected account's own videos; anything else needs
+the full `tiktok.com/@user/video/<id>` URL. Comments use the same rate gap as DMs.
 
 Inbound DMs arrive as the usual `message.received` webhook. DMs are text-only,
-and the DM half is unofficial (ToS risk, untested DOM selectors).
+and the DM and comment half is unofficial (ToS risk, untested DOM selectors).
+Not built: replying to a specific comment, more than the first page of comments,
+and webhooks for new comments.
 
 ### Post webhooks (new posts, comments, reactions, reposts)
 

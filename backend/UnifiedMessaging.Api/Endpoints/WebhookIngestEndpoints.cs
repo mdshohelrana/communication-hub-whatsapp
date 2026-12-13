@@ -110,10 +110,22 @@ public static class WebhookIngestEndpoints
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException) // lost the race with a concurrent insert of the same message
+            catch (DbUpdateException)
             {
-                logger.LogDebug("Duplicate message {Id} ignored (unique index)", message.ProviderMessageId);
-                return Results.Ok(new { duplicate = true });
+                // Lost a race: either the same message (a true duplicate) or the first conversation row,
+                // when two messages of a new chat arrive at once. Only the first is a duplicate.
+                db.ChangeTracker.Clear();
+                var duplicate = message.ProviderMessageId is not null && await db.Messages.AnyAsync(
+                    m => m.AccountId == message.AccountId && m.ProviderMessageId == message.ProviderMessageId, ct);
+                if (duplicate)
+                {
+                    logger.LogDebug("Duplicate message {Id} ignored (unique index)", message.ProviderMessageId);
+                    return Results.Ok(new { duplicate = true });
+                }
+                // The conversation exists now — retry once against it.
+                db.Messages.Add(message);
+                await conversations.ApplyMessageAsync(message, ct);
+                await db.SaveChangesAsync(ct);
             }
 
             await dispatcher.DispatchAsync(WebhookEvent.Message(message), message.Id, ct);

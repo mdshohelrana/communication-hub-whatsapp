@@ -1,6 +1,5 @@
 "use strict";
 
-const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const express = require("express");
@@ -9,6 +8,7 @@ const pino = require("pino");
 const config = require("./config");
 const oauth = require("./oauth");
 const dm = require("./dm");
+const captures = require("./captures");
 const { reportStatus, forwardMessage } = require("./backend");
 
 const logger = pino({
@@ -20,7 +20,6 @@ const app = express();
 app.use(express.json({ limit: "1mb" }));
 
 const dmSessions = new Map(); // accountId -> DmSession
-const pendingStates = new Map(); // oauth state -> { accountId, exp }
 const loginsInFlight = new Set(); // accountIds with a login window open
 
 function snapshot(accountId, redirectUrl) {
@@ -64,15 +63,14 @@ app.get("/health", (_req, res) => res.json({ status: "ok", dmSessions: dmSession
 // TikTok redirects the user's browser here after they approve the app (public, no secret).
 app.get("/oauth/callback", async (req, res) => {
   const { code, state, error, error_description: desc } = req.query;
-  const pending = pendingStates.get(state);
-  pendingStates.delete(state);
-  if (!pending || pending.exp < Date.now()) return res.status(400).type("text").send("Unknown or expired login link — start the connect again.");
+  const accountId = oauth.readState(state);
+  if (!accountId) return res.status(400).type("text").send("Unknown or expired login link — start the connect again.");
   if (error || !code) return res.status(400).type("text").send(`TikTok login cancelled: ${desc || error || "no code"}`);
   try {
     const tokens = await oauth.exchangeCode(code);
-    oauth.saveTokens(pending.accountId, tokens);
-    await reportStatus(pending.accountId, "connected", { externalAccountId: tokens.open_id }, logger);
-    logger.info({ accountId: pending.accountId }, "TikTok OAuth connected");
+    oauth.saveTokens(accountId, tokens);
+    await reportStatus(accountId, "connected", { externalAccountId: tokens.open_id }, logger);
+    logger.info({ accountId }, "TikTok OAuth connected");
     res.type("text").send("TikTok connected. You can close this tab.");
   } catch (err) {
     logger.warn({ err: err.message }, "TikTok OAuth exchange failed");
@@ -115,9 +113,7 @@ app.post("/accounts/:id/connect", wrap(async (req) => {
   if (oauth.loadTokens(id)) return snapshot(id);
   if (!config.clientKey) return snapshot(id); // DM-only deployment: caller must send a cookie
   oauth.requireApp();
-  const state = crypto.randomBytes(16).toString("hex");
-  pendingStates.set(state, { accountId: id, exp: Date.now() + 15 * 60_000 });
-  return snapshot(id, oauth.authorizeUrl(state));
+  return snapshot(id, oauth.authorizeUrl(oauth.makeState(id)));
 }));
 
 app.get("/accounts/:id/status", (req, res) => res.json(snapshot(req.params.id)));
@@ -131,16 +127,44 @@ app.post("/accounts/:id/send", wrap(async (req) => {
   return { status: "sent", ...(await session.send(to, text)) };
 }));
 
-// ---- Official API pass-throughs ----
-app.get("/accounts/:id/profile", wrap((req) => oauth.getProfile(req.params.id)));
+// ---- Profile / own posts: official API when the account has OAuth tokens, else the logged-in web session ----
+app.get("/accounts/:id/profile", wrap((req) =>
+  oauth.loadTokens(req.params.id) ? oauth.getProfile(req.params.id) : webSession(req.params.id).webProfile()));
 app.get("/accounts/:id/videos", wrap((req) =>
-  oauth.listVideos(req.params.id, { cursor: req.query.cursor, maxCount: parseInt(req.query.count ?? "20", 10) })));
+  oauth.loadTokens(req.params.id)
+    ? oauth.listVideos(req.params.id, { cursor: req.query.cursor, maxCount: parseInt(req.query.count ?? "20", 10) })
+    : webSession(req.params.id).webVideos()));
+
+// ---- Official API only (publishing) ----
 app.get("/accounts/:id/creator-info", wrap((req) => oauth.creatorInfo(req.params.id)));
 app.post("/accounts/:id/videos", wrap((req) => {
   if (!req.body?.videoUrl) throw Object.assign(new Error("videoUrl is required"), { statusCode: 400 });
   return oauth.publishVideo(req.params.id, req.body);
 }));
 app.get("/accounts/:id/videos/publish/:publishId", wrap((req) => oauth.publishStatus(req.params.id, req.params.publishId)));
+// Photo post: { imageUrls[], title?, description?, privacyLevel?, coverIndex? } -> { publish_id }; same status route.
+app.post("/accounts/:id/photos", wrap((req) => oauth.publishPhotos(req.params.id, req.body ?? {})));
+
+// ---- Comments (web session, like DMs — there's no official comment API for personal accounts) ----
+const COMMENT_MAX = 150; // TikTok's own limit
+function webSession(id) {
+  const s = dmSessions.get(id);
+  if (!s) throw Object.assign(new Error("no TikTok web session — connect with a sessionid cookie or a real login first"), { statusCode: 409 });
+  return s;
+}
+// A browser capture of that video wins; otherwise try live (TikTok currently withholds it -> 503).
+app.get("/accounts/:id/comments", wrap((req) => {
+  if (!req.query.video) throw Object.assign(new Error("video is required (tiktok.com video URL or video id)"), { statusCode: 400 });
+  return captures.load(req.params.id, req.query.video) ?? webSession(req.params.id).listComments(req.query.video);
+}));
+// From the capture page: { video, comments: [{ username, nickname, text, likeCount, replyCount, timeText }] }.
+app.post("/accounts/:id/comments/captured", wrap((req) => captures.save(req.params.id, captures.cleanCapture(req.body))));
+app.post("/accounts/:id/comments", wrap((req) => {
+  const { video, text } = req.body ?? {};
+  if (!video || !text?.trim()) throw Object.assign(new Error("video and text are required"), { statusCode: 400 });
+  if (text.length > COMMENT_MAX) throw Object.assign(new Error(`text is longer than ${COMMENT_MAX} characters`), { statusCode: 400 });
+  return webSession(req.params.id).postComment(video, text);
+}));
 
 app.post("/accounts/:id/logout", wrap(async (req) => {
   const id = req.params.id;

@@ -44,8 +44,11 @@ logged-in tiktok.com tab. The browser state goes to `sessions/<id>/browser-state
 and is resumed when the connector boots.
 
 - **Receive:** every `DM_POLL_INTERVAL_MS` the inbox reloads. Only conversations
-  whose preview changed are opened, and new messages go to `/api/webhooks/tiktok`.
-  The first pass is treated as backlog and isn't forwarded.
+  whose preview changed are opened, and new messages go to `/api/webhooks/tiktok`,
+  one at a time and in order. The first pass after a (re)start opens the top 15 chats
+  and forwards their visible history (opening a chat marks it read on TikTok); message
+  ids are TikTok's own, so the backend drops repeats. Times come from the chat's date
+  separators.
 - **Send:** `chatId` = recipient username. The browser opens their profile, clicks
   Message, types, then presses Enter. Sends are serialized and spaced `DM_MIN_SEND_GAP_MS` apart.
 - DOM messages have no ids, so ids are a hash of chat + direction + text + repeat count.
